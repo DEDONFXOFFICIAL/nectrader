@@ -16,21 +16,19 @@ npm ci
 npm run android
 ```
 
-Connect a Seeker over USB or start an Android emulator before running the Android command. To preview the interface in a browser, run `npm run web`. Seeker Connect requires a native Android development build. [Seeker Connect quickstart](https://docs.solanamobile.com/solana-mobile-stack/seeker-connect-quickstart)
+Connect a Seeker over USB or start an Android emulator before running the Android command. To preview the interface in a browser, run `npm run web`. Wallet approval requires the native Android app. [Seeker Connect quickstart](https://docs.solanamobile.com/solana-mobile-stack/seeker-connect-quickstart)
 
 ## Wallet and trade modes
 
-- **Create wallet preview** opens a sample portfolio. It leaves real keys and funds untouched.
-- **Import wallet** takes a public Solana address and reads its holdings. It never asks for a recovery phrase.
-- **Connect Seeker wallet** authorizes a device account through the native wallet. NecTrader reads its public token balances.
-- **Send** prepares a SOL transfer with the connected Seeker wallet. The sender reviews it and approves it in the device wallet. It uses public Solana mainnet RPC by default. Set `EXPO_PUBLIC_SOLANA_RPC_URL` to a client-safe mainnet RPC URL to override it.
+- **Connect Wallet** authorizes a Solana mainnet account through the wallet on your device. The dashboard reads its SOL balance and token holdings. The app never asks for a recovery phrase.
+- **Send** prepares a SOL transfer. The sender approves it in the device wallet. It uses public Solana mainnet RPC by default. Set `EXPO_PUBLIC_SOLANA_RPC_URL` to a client-safe mainnet RPC URL to override it.
 - **Receive** shares a Solana public address as text or a QR code.
-- **Buy and Sell** show a sample order in the preview portfolio or request a read-only Jupiter quote for a public or connected account. Wallet approval and transaction execution happen in NecFlow.
-- **Featured** lists the first ten pools in NecFlow's default Migration Radar order. It refreshes in the foreground and when the app reopens.
+- **Buy and Sell** show a live Jupiter quote from the NecFlow backend. Select the pair and amount, then review the quote and approve in your wallet. NecTrader submits the signed swap through the backend and refreshes balances.
+- **Featured** lists the first ten pools in NecFlow's default Migration Radar order. Tap a pool for a brief with Flow Pressure, pool activity, and an example of a liquidity route. The feed refreshes in the foreground and when the app reopens.
 - **Migration alerts** appear in-app when a pool enters the top ten or climbs at least three places between refreshes.
 - **Perpetuals** has a dedicated tab for planned trading support.
 
-The supplied N mark opens the app. The title types “NecFlow,” erases “Flow,” and types “Trader.” Skip and reduced-motion options are available.
+The supplied N mark shrinks into the centered wordmark. The title types “NecFlow,” erases “Flow,” and types “Trader.” With reduced motion enabled, the final wordmark appears briefly.
 
 ```sh
 npm run typecheck

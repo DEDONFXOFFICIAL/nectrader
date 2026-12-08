@@ -2,8 +2,8 @@ import { SeekerConnect } from '@solana-mobile/seeker-connect-react-native';
 import { getTransferSolInstruction } from '@solana-program/system';
 import {
   address, appendTransactionMessageInstruction, compileTransaction, createNoopSigner,
-  createSolanaRpc, createTransactionMessage, getBase58Decoder, getBase64Decoder,
-  getTransactionEncoder, lamports, pipe, setTransactionMessageFeePayerSigner,
+  createSolanaRpc, createTransactionMessage, getBase58Decoder, getBase64Decoder, getBase64Encoder,
+  getTransactionDecoder, getTransactionEncoder, lamports, pipe, setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash, type TransactionMessageBytesBase64,
 } from '@solana/kit';
 
@@ -38,11 +38,40 @@ export async function disconnectWallet() {
   await SeekerConnect.disconnect();
 }
 
-export async function prepareSolTransfer(owner: string, recipient: string, amount: bigint) {
+async function walletFor(owner: string) {
   await configure();
   const authorization = await SeekerConnect.restore();
   if (authorization?.chain !== 'solana:mainnet' || authorization.accounts[0]?.address !== owner)
-    throw new Error('Reconnect the wallet to send SOL.');
+    throw new Error('Reconnect your original wallet account to approve this transaction.');
+  return authorization;
+}
+
+export async function signWalletSwap(owner: string, encoded: string) {
+  const authorization = await walletFor(owner);
+  if (!authorization.capabilities.supportedTransactionVersions.some(version => String(version) === '0'))
+    throw new Error('Your wallet does not support versioned Solana swaps.');
+
+  const bytes = getBase64Encoder().encode(encoded);
+  const decoder = getTransactionDecoder();
+  const before = decoder.decode(bytes);
+  const signer = address(owner);
+  if (!Object.hasOwn(before.signatures, signer) || before.signatures[signer] !== null)
+    throw new Error('The swap does not request approval from your connected account.');
+
+  const [signed] = await SeekerConnect.signTransactions([new Uint8Array(bytes)]);
+  if (!signed) throw new Error('The wallet did not return a signed swap.');
+  const after = decoder.decode(signed);
+  const signature = after.signatures[signer];
+  const sameBytes = (first: ArrayLike<number>, second?: ArrayLike<number> | null) =>
+    Boolean(second && first.length === second.length && Array.from(first).every((byte, index) => byte === second[index]));
+  if (!signature?.some(byte => byte !== 0) || !sameBytes(before.messageBytes, after.messageBytes) ||
+      Object.entries(before.signatures).some(([key, original]) => original && !sameBytes(original, after.signatures[address(key)])))
+    throw new Error('The wallet returned a swap that differs from the reviewed quote.');
+  return getBase64Decoder().decode(signed);
+}
+
+export async function prepareSolTransfer(owner: string, recipient: string, amount: bigint) {
+  const authorization = await walletFor(owner);
   if (!authorization.capabilities.supportsSignAndSendTransactions)
     throw new Error('This wallet does not support sending from NecTrader.');
 

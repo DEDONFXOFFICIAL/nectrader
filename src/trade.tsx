@@ -1,126 +1,189 @@
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
-import ExternalLink from 'lucide-react-native/icons/external-link';
 import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getQuote, origin, previewAssets, solMint, units, usdcMint, type Asset, type Quote, type Side, type Wallet } from './data';
+import { executeQuote, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, withinBalance, type Asset, type Quote, type Side } from './data';
+import { signWalletSwap } from './seeker';
 import { body, colors, display, strong } from './theme';
 
-export function Trade({ asset, wallet, initialSide, onClose }: {
-  asset: Asset; wallet: Wallet; initialSide: Side; onClose: () => void;
+const unique = (assets: Asset[]) => assets.filter((asset, index) => assets.findIndex(item => item.mint === asset.mint) === index);
+
+function Tokens({ label, options, selected, disabled, onSelect }: {
+  label: string; options: Asset[]; selected: string; disabled: boolean; onSelect: (mint: string) => void;
+}) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.choices}>
+      {options.map(item => (
+        <Pressable key={item.mint} accessibilityRole="button" accessibilityLabel={`${label} ${item.symbol}`}
+          accessibilityState={{ selected: item.mint === selected, disabled }} disabled={disabled}
+          onPress={() => onSelect(item.mint)} style={[styles.choice, item.mint === selected && styles.selected]}>
+          <Text style={[styles.buttonText, item.mint === selected && styles.selectedText]}>{item.symbol}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
+export function Trade({ asset, assets, featured, owner, initialSide, onClose, onSettled }: {
+  asset: Asset; assets: Asset[]; featured: Asset[]; owner: string; initialSide: Side; onClose: () => void; onSettled: () => void;
 }) {
   const [side, setSide] = useState(initialSide);
+  const [wallets] = useState(() => assets.length ? assets : [solAsset]);
+  const [destinations] = useState(() => unique([asset, solAsset, usdcAsset, ...featured, ...assets]));
+  const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
   const [amount, setAmount] = useState('');
   const [quote, setQuote] = useState<Quote>();
-  const [status, setStatus] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState<'quote' | 'wallet' | 'submit'>();
+  const [finished, setFinished] = useState<{ signature?: string }>();
+  const pending = useRef(false);
   const request = useRef<AbortController | null>(null);
-  const counter = previewAssets.find(({ mint }) => mint === (asset.mint === usdcMint ? solMint : usdcMint))!;
-  const paying = side === 'buy' ? counter : asset;
-  const receiving = side === 'buy' ? asset : counter;
-  const preview = wallet.kind === 'preview';
-  const positive = /^(?:\d{1,12}(?:\.\d{0,9})?|\.\d{1,9})$/.test(amount) && Number(amount) > 0;
-  const previewReceive = positive && paying.price && receiving.price
-    ? units((Number(amount) * paying.price / receiving.price).toFixed(8))
-    : undefined;
+  const [buyTarget] = useState(() => asset.mint === solMint ? featured.find(item => item.mint !== solMint)?.mint ?? usdcMint : asset.mint);
+  const preferredPay = selection.pay ?? (side === 'buy' ? solMint : asset.mint);
+  const preferredReceive = selection.receive ?? (side === 'buy' ? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
+  const paying = wallets.find(item => item.mint === preferredPay && item.mint !== preferredReceive) ??
+    wallets.find(item => item.mint !== preferredReceive) ?? wallets[0];
+  const receiving = destinations.find(item => item.mint === preferredReceive && item.mint !== paying.mint) ??
+    destinations.find(item => item.mint !== paying.mint)!;
+  const normalized = amount.startsWith('.') ? '0' + amount : amount;
+  const amountValid = /^\d{1,20}(\.\d{1,9})?$/.test(normalized) && Number(normalized) > 0;
+  const hasFunds = amountValid && withinBalance(normalized, paying.balance);
+  const locked = Boolean(busy || finished);
 
   useEffect(() => () => request.current?.abort(), []);
 
-  function changeSide(value: Side) {
-    if (value === side) return;
-    request.current?.abort();
-    setSide(value);
-    setAmount('');
+  function clearQuote() {
     setQuote(undefined);
-    setStatus('');
-    setLoading(false);
+    setNotice('');
+  }
+
+  function selectPay(mint: string) {
+    clearQuote();
+    setSelection({ pay: mint, receive: receiving.mint === mint ? destinations.find(item => item.mint !== mint)?.mint : receiving.mint });
+  }
+
+  function selectReceive(mint: string) {
+    clearQuote();
+    setSelection({ pay: paying.mint === mint ? wallets.find(item => item.mint !== mint)?.mint : paying.mint, receive: mint });
+  }
+
+  function close() {
+    if (!pending.current) onClose();
   }
 
   async function review() {
-    if (!positive || loading) return;
-    setStatus('');
-    if (preview) {
-      if (Number(amount) > Number(paying.balance)) {
-        setStatus('This amount is above the available preview balance.');
-        return;
-      }
-      setStatus('Preview reviewed. Open NecFlow to place a wallet-approved trade.');
-      return;
-    }
+    if (!hasFunds || pending.current || finished) return;
     const controller = new AbortController();
     request.current = controller;
-    setLoading(true);
+    pending.current = true;
+    setNotice('');
+    setBusy('quote');
     try {
-      const estimate = await getQuote(paying.mint, receiving.mint, amount, controller.signal);
-      if (!controller.signal.aborted) setQuote(estimate);
+      const result = await getQuote(paying.mint, receiving.mint, normalized, owner, controller.signal);
+      if (!controller.signal.aborted) setQuote(result);
     } catch (error) {
-      if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : 'The quote is unavailable.');
+      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : 'The quote is unavailable.');
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      pending.current = false;
+      if (!controller.signal.aborted) setBusy(undefined);
     }
   }
 
-  function openWebsite() {
-    const token = asset.mint === solMint ? 'solana' : asset.mint;
-    void Linking.openURL(origin + '/app/overview?token=' + encodeURIComponent(token))
-      .catch(() => setStatus('Could not open NecFlow.'));
+  async function approve() {
+    if (!quote || pending.current || finished) return;
+    const reviewed = quote;
+    pending.current = true;
+    setNotice('');
+    setBusy('wallet');
+    try {
+      if (reviewed.expiresAt <= Date.now()) throw new Error('The quote expired. Request a new quote.');
+      const signed = await signWalletSwap(owner, reviewed.transaction);
+      if (reviewed.expiresAt <= Date.now()) throw new Error('The quote expired during approval. Request a new quote.');
+      setBusy('submit');
+      const result = await executeQuote(signed, reviewed.order);
+      setQuote(undefined);
+      switch (result.status) {
+        case 'complete':
+          setFinished({ signature: result.signature });
+          setNotice('Jupiter completed the swap. Your balances are refreshing.');
+          onSettled();
+          break;
+        case 'failed':
+          setFinished({ signature: result.signature });
+          setNotice('Jupiter reported that the swap failed. Check the transaction if it appears below.');
+          onSettled();
+          break;
+        case 'rejected':
+          setNotice(result.message);
+          break;
+        case 'unknown':
+          setFinished({});
+          setNotice('The swap status is unknown. Check your wallet activity before trying again.');
+          onSettled();
+          break;
+      }
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      setQuote(undefined);
+      setNotice(code === 'cancelled' || code === 'request-declined' ? 'Wallet approval was declined.' :
+        error instanceof Error ? error.message : 'Could not approve the swap.');
+    } finally {
+      pending.current = false;
+      setBusy(undefined);
+    }
   }
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={onClose} visible>
+    <Modal transparent animationType="fade" onRequestClose={close} visible>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
         <SafeAreaView edges={['bottom']} style={styles.sheet}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
-          <View style={styles.heading}>
-            <View style={styles.headingText}>
-              <Text accessibilityRole="header" style={styles.title}>Trade {asset.symbol}</Text>
-              <Text style={styles.note}>{preview ? 'Preview order' : 'Price estimate'}</Text>
-            </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close trade" onPress={onClose} style={styles.iconButton}>
-              <X size={19} color={colors.text} />
-            </Pressable>
-          </View>
-          <View style={styles.toggle}>
-            {(['buy', 'sell'] as const).map(value => (
-              <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: side === value }}
-                onPress={() => changeSide(value)} style={[styles.option, side === value && styles.selected]}>
-                <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Buy' : 'Sell'}</Text>
+            <View style={styles.heading}>
+              <Text accessibilityRole="header" style={styles.title}>{side === 'buy' ? 'Buy tokens' : 'Sell tokens'}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close trade" disabled={Boolean(busy)} onPress={close} style={styles.iconButton}>
+                <X size={19} color={colors.text} />
               </Pressable>
-            ))}
-          </View>
-          <View style={styles.field}>
-            <Text style={styles.note}>You pay</Text>
-            <View style={styles.fieldRow}>
-              <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal"
-                placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={22} style={styles.amount}
-                onChangeText={value => {
-                  request.current?.abort();
-                  setLoading(false);
-                  setAmount(value);
-                  setQuote(undefined);
-                  setStatus('');
-                }} />
-              <Text style={styles.asset}>{paying.symbol}</Text>
             </View>
-          </View>
-          <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>
-          <View style={styles.field}>
-            <Text style={styles.note}>You receive</Text>
-            <View style={styles.fieldRow}>
-              <Text style={styles.amount}>{quote ? units(quote.estimated) : previewReceive ?? '—'}</Text>
-              <Text style={styles.asset}>{receiving.symbol}</Text>
+            <View style={styles.toggle}>
+              {(['buy', 'sell'] as const).map(value => (
+                <Pressable key={value} accessibilityRole="button" disabled={locked} accessibilityState={{ selected: side === value, disabled: locked }}
+                  onPress={() => { setSide(value); setSelection({}); setAmount(''); clearQuote(); }}
+                  style={[styles.option, side === value && styles.selected]}>
+                  <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Buy' : 'Sell'}</Text>
+                </Pressable>
+              ))}
             </View>
-            {quote && <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol} · Jupiter</Text>}
-          </View>
-          {status ? <Text accessibilityLiveRegion="polite" style={styles.note}>{status}</Text> : null}
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: !positive || loading }}
-            disabled={!positive || loading} onPress={() => void review()} style={[styles.primary, (!positive || loading) && styles.disabled]}>
-            <Text style={styles.primaryText}>{loading ? 'Getting quote…' : preview ? 'Review ' + side : 'Get live quote'}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="link" onPress={openWebsite} style={styles.webLink}>
-            <Text style={styles.webText}>Open NecFlow to trade</Text><ExternalLink size={15} color={colors.primary} />
-          </Pressable>
+            <View style={styles.field}>
+              <Text style={styles.note}>You pay</Text>
+              <Tokens label="Pay with" options={wallets} selected={paying.mint} disabled={locked} onSelect={selectPay} />
+              <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal" editable={!locked}
+                placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={30} style={styles.amount}
+                onChangeText={value => { setAmount(value); clearQuote(); }} />
+              <Text style={styles.note}>{units(paying.balance)} {paying.symbol} available</Text>
+            </View>
+            <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>
+            <View style={styles.field}>
+              <Text style={styles.note}>You receive</Text>
+              <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={receiving.mint}
+                disabled={locked} onSelect={selectReceive} />
+              {quote && <>
+                <Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
+                <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.</Text>
+                <Text style={styles.note}>Quote by Jupiter. Review the fees in your wallet before approving.</Text>
+              </>}
+            </View>
+            {amountValid && !hasFunds && !finished && <Text style={styles.note}>Your balance does not cover this amount.</Text>}
+            {notice ? <Text accessibilityLiveRegion="polite" style={styles.note}>{notice}</Text> : null}
+            {!finished && <Pressable accessibilityRole="button" disabled={locked || !hasFunds} accessibilityState={{ disabled: locked || !hasFunds }}
+              onPress={() => void (quote ? approve() : review())} style={[styles.primary, (locked || !hasFunds) && styles.disabled]}>
+              <Text style={styles.primaryText}>{busy === 'quote' ? 'Getting quote…' : busy === 'wallet' ? 'Waiting for wallet…' :
+                busy === 'submit' ? 'Submitting swap…' : quote ? 'Approve in wallet' : 'Get live quote'}</Text>
+            </Pressable>}
+            {finished?.signature && <Pressable accessibilityRole="link" style={styles.primary} onPress={() => {
+              void Linking.openURL('https://explorer.solana.com/tx/' + encodeURIComponent(finished.signature!))
+                .catch(() => setNotice('Could not open Solana Explorer.'));
+            }}><Text style={styles.primaryText}>View transaction</Text></Pressable>}
           </ScrollView>
         </SafeAreaView>
       </KeyboardAvoidingView>
@@ -129,27 +192,24 @@ export function Trade({ asset, wallet, initialSide, onClose }: {
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,.65)', justifyContent: 'flex-end', alignItems: 'center' },
-  sheet: { width: '100%', maxWidth: 520, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '96%' },
-  sheetContent: { padding: 20, gap: 12 },
+  overlay: { flex: 1, backgroundColor: '#000A', justifyContent: 'flex-end', alignItems: 'center' },
+  sheet: { width: '100%', maxWidth: 520, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '95%' },
+  sheetContent: { padding: 18, gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headingText: { flex: 1, minWidth: 0 },
   title: { color: colors.text, fontFamily: display, fontSize: 27 },
-  note: { color: colors.muted, fontFamily: body, fontSize: 12, lineHeight: 18 },
+  note: { color: colors.muted, fontFamily: body, fontSize: 13, lineHeight: 19 },
   iconButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  toggle: { flexDirection: 'row', borderRadius: 12, padding: 3, backgroundColor: colors.bg, borderColor: colors.line, borderWidth: 1 },
-  option: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 9 },
+  toggle: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: colors.bg, borderColor: colors.line, borderWidth: 1 },
+  option: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 7 },
   selected: { backgroundColor: colors.raised },
   buttonText: { color: colors.muted, fontFamily: strong, fontSize: 13 },
   selectedText: { color: colors.primary },
-  field: { borderColor: colors.line, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: colors.bg },
-  fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amount: { flex: 1, width: 0, minWidth: 0, minHeight: 42, color: colors.text, fontFamily: display, fontSize: 25, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
-  asset: { flexShrink: 0, color: colors.text, fontFamily: strong, fontSize: 14 },
+  field: { borderColor: colors.line, borderWidth: 1, padding: 10, gap: 5, borderRadius: 10, backgroundColor: colors.bg },
+  choices: { gap: 6 },
+  choice: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 7, borderColor: colors.line, borderWidth: 1 },
+  amount: { minHeight: 42, color: colors.text, fontFamily: display, fontSize: 23, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
   arrow: { alignItems: 'center' },
   primary: { minHeight: 47, backgroundColor: colors.primary, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
   primaryText: { color: colors.bg, fontFamily: strong, fontSize: 14 },
   disabled: { opacity: 0.55 },
-  webLink: { minHeight: 40, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
-  webText: { color: colors.primary, fontFamily: strong, fontSize: 13 },
 });

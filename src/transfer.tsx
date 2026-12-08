@@ -5,7 +5,7 @@ import {
   Share, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
-import { validAddress, type Wallet } from './data';
+import { validAddress } from './data';
 import { prepareSolTransfer, sendSol } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -30,11 +30,9 @@ function Action({ label, onPress, primary = false, disabled = false }: {
   );
 }
 
-export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
-  mode: TransferMode; wallet: Wallet; onClose: () => void; onConnect: () => void; onSent: () => void;
+export function WalletTransfer({ mode, owner, onClose, onSent }: {
+  mode: TransferMode; owner: string; onClose: () => void; onSent: () => void;
 }) {
-  const owner = wallet.kind === 'preview' ? undefined : wallet.address;
-  const canSend = wallet.kind === 'seeker' && Platform.OS === 'android';
   const [recipient, setRecipient] = useState('');
   const [input, setInput] = useState('');
   const [review, setReview] = useState<{ recipient: string; input: string; amount: bigint }>();
@@ -51,7 +49,6 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
   }
 
   async function copy() {
-    if (!owner) return;
     try {
       const copied = await Clipboard.setStringAsync(owner);
       setNotice(copied ? 'Wallet address copied.' : 'Select and copy the address above.');
@@ -61,7 +58,6 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
   }
 
   async function share() {
-    if (!owner) return;
     try {
       await Share.share({ title: 'Solana wallet address', message: owner });
     } catch {
@@ -70,7 +66,7 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
   }
 
   async function approve() {
-    if (!canSend || !owner || !review || pending.current || signature || uncertain) return;
+    if (!review || pending.current || signature || uncertain) return;
     pending.current = true;
     setBusy(true);
     setNotice('');
@@ -83,7 +79,7 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
       onSent();
     } catch (error) {
       const code = (error as { code?: string })?.code;
-      if (code === 'cancelled' || code === 'not-signed') {
+      if (code === 'cancelled' || code === 'request-declined') {
         setNotice('Wallet approval was declined.');
       } else if (requestedApproval) {
         setUncertain(true);
@@ -104,10 +100,9 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
             <Text style={styles.network}>Solana mainnet</Text>
             <Text accessibilityRole="header" style={styles.title}>{mode === 'send' ? 'Send SOL' : 'Receive on Solana'}</Text>
-            {mode === 'receive' ? owner ? (
+            {mode === 'receive' ? (
               <>
-                <Text style={styles.copy}>{wallet.kind === 'watch' ? 'This is the public address you added in view-only mode.' :
-                  'Share this address to receive SOL or tokens on the Solana network.'}</Text>
+                <Text style={styles.copy}>Share this address to receive SOL or tokens on the Solana network.</Text>
                 <View accessible accessibilityLabel="QR code for the receiving address" style={styles.qr}>
                   <QRCode value={'solana:' + owner} size={148} quietZone={10} />
                 </View>
@@ -116,17 +111,6 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
                   <Action label="Copy address" primary onPress={() => void copy()} />
                   {Platform.OS !== 'web' && <Action label="Share" onPress={() => void share()} />}
                 </View>
-              </>
-            ) : (
-              <>
-                <Text style={styles.copy}>Connect your Seeker wallet to get a receiving address.</Text>
-                <Action label="Connect Seeker wallet" primary onPress={onConnect} />
-              </>
-            ) : !canSend ? (
-              <>
-                <Text style={styles.copy}>{wallet.kind === 'watch' ? 'This wallet is view-only. Connect your Seeker wallet to send SOL.' :
-                  'Connect a Seeker wallet to send SOL on Solana mainnet.'}</Text>
-                <Action label="Connect Seeker wallet" primary onPress={onConnect} />
               </>
             ) : signature ? (
               <>
@@ -143,10 +127,10 @@ export function WalletTransfer({ mode, wallet, onClose, onConnect, onSent }: {
                 <Text selectable style={styles.address}>{owner}</Text>
                 <Text style={styles.label}>To</Text>
                 <Text selectable style={styles.address}>{review.recipient}</Text>
-                <Text style={styles.copy}>Review the recipient and network fee in Seeker before approving.</Text>
+                <Text style={styles.copy}>Review the recipient and network fee in your wallet before approving.</Text>
                 {!uncertain && <View style={styles.actions}>
                   <Action label="Edit transfer" disabled={busy} onPress={() => { setReview(undefined); setNotice(''); }} />
-                  <Action label={busy ? 'Waiting for wallet' : 'Approve in Seeker'} primary disabled={busy} onPress={() => void approve()} />
+                  <Action label={busy ? 'Waiting for wallet' : 'Approve in wallet'} primary disabled={busy} onPress={() => void approve()} />
                 </View>}
               </>
             ) : (

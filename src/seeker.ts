@@ -3,7 +3,11 @@ export async function restoreWallet(): Promise<string | undefined> {
 }
 
 export async function connectWallet(): Promise<string> {
-  throw new Error('Open the Android development build on Seeker to connect its wallet.');
+  throw new Error('Open NecTrader on Android to connect your wallet.');
+}
+
+export async function signWalletSwap(_owner: string, _encoded: string): Promise<string> {
+  throw new Error('Open NecTrader on Android to approve a swap.');
 }
 
 export async function disconnectWallet() {}

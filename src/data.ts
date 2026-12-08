@@ -22,17 +22,17 @@ const icons: Record<string, ImageSourcePropType> = {
 };
 
 export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number };
-export type Wallet = { kind: 'preview' } | { kind: 'watch' | 'seeker'; address: string };
-export type Pool = { id: string; name: string; token: { id: string; symbol: string; name: string; logo?: string }; volume: number | null };
-export type Quote = { estimated: string; minimum: string; slippageBps: number };
+export type Pool = {
+  id: string; name: string; token: { id: string; symbol: string; name: string; logo?: string };
+  volume: number | null; liquidity: number | null; change: number | null; dex: string;
+};
+export type Quote = { estimated: string; minimum: string; slippageBps: number; transaction: string; order: string; expiresAt: number };
+export type Pressure = { poolName: string; score: number | null; basis: 'usd' | 'swaps'; sampleSize: number; windowMinutes: number };
 export type Side = 'buy' | 'sell';
 
-export const previewAssets: Asset[] = [
-  { mint: solMint, symbol: 'SOL', name: 'Solana', balance: '12.48', price: 151.28 },
-  { mint: usdcMint, symbol: 'USDC', name: 'USD Coin', balance: '683.25', price: 1 },
-  { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6zMXnri9Q46ypP6f', symbol: 'BONK', name: 'Bonk', balance: '18500000', price: 0.0000132 },
-  { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', name: 'Jupiter', balance: '362', price: 0.51 },
-];
+export const solAsset: Asset = { mint: solMint, symbol: 'SOL', name: 'Solana', balance: '0' };
+export const usdcAsset: Asset = { mint: usdcMint, symbol: 'USDC', name: 'USD Coin', balance: '0' };
+export const fromPool = ({ token }: Pool): Asset => ({ mint: token.id, symbol: token.symbol, name: token.name, balance: '0' });
 
 export const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 export const compactUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
@@ -55,16 +55,20 @@ export function validAddress(value: string) {
 
 export const shortAddress = (address: string) => address.slice(0, 6) + '…' + address.slice(-5);
 
-async function request<T>(path: string, init: RequestInit = {}) {
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   init.signal?.addEventListener('abort', cancel, { once: true });
   if (init.signal?.aborted) cancel();
-  const timeout = setTimeout(cancel, 12000);
+  const timeout = setTimeout(cancel, timeoutMs);
   try {
     const response = await fetch(origin + path, { ...init, signal: controller.signal });
     const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'NecFlow could not load this data.');
+    if (!response.ok) throw new ApiError(typeof data?.error === 'string' ? data.error : 'NecFlow could not load this data.', response.status);
     return data as T;
   } finally {
     clearTimeout(timeout);
@@ -81,14 +85,54 @@ export async function getHoldings(owner: string, signal: AbortSignal) {
   const { rows, partial } = await request<{ rows: Omit<Asset, 'name'>[]; partial: boolean }>('/api/swap?owner=' + encodeURIComponent(owner), { signal });
   return {
     partial,
-    rows: rows.filter(row => validAddress(row.mint) && Number.isFinite(Number(row.balance)) && Number(row.balance) > 0)
-      .map(row => ({ ...row, name: previewAssets.find(asset => asset.mint === row.mint)?.name ?? row.symbol })),
+    rows: rows.filter(row => typeof row?.mint === 'string' && validAddress(row.mint) && typeof row.symbol === 'string' &&
+        typeof row.balance === 'string' && /^\d+(\.\d+)?$/.test(row.balance) && Number(row.balance) > 0 && Number.isFinite(Number(row.balance)))
+      .map(row => ({ ...row, name: [solAsset, usdcAsset].find(asset => asset.mint === row.mint)?.name ?? row.symbol })),
   };
 }
 
-export function getQuote(source: string, destination: string, amount: string, signal: AbortSignal) {
-  return request<Quote>('/api/swap', {
+const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const decimal = /^\d+(\.\d+)?$/;
+
+export function withinBalance(amount: string, balance: string) {
+  if (!decimal.test(amount) || !decimal.test(balance)) return false;
+  const [whole, fraction = ''] = amount.split('.');
+  const [available, remainder = ''] = balance.split('.');
+  const places = Math.max(fraction.length, remainder.length);
+  const value = BigInt(whole + fraction.padEnd(places, '0'));
+  return value > 0n && value <= BigInt(available + remainder.padEnd(places, '0'));
+}
+
+export async function getQuote(source: string, destination: string, amount: string, owner: string, signal: AbortSignal) {
+  const quote = await request<Quote>('/api/swap', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'quote', source, destination, amount }),
-  });
+    body: JSON.stringify({ action: 'quote', source, destination, amount, owner }),
+  }, 25000);
+  if (!quote || typeof quote.transaction !== 'string' || !quote.transaction || typeof quote.order !== 'string' || !quote.order ||
+      typeof quote.estimated !== 'string' || !decimal.test(quote.estimated) || typeof quote.minimum !== 'string' || !decimal.test(quote.minimum) ||
+      !Number.isFinite(quote.expiresAt) || !Number.isFinite(quote.slippageBps)) {
+    throw new Error('Jupiter could not prepare this swap for your wallet.');
+  }
+  if (quote.expiresAt <= Date.now()) throw new Error('The quote expired. Request a new quote.');
+  return quote;
+}
+
+export async function executeQuote(transaction: string, order: string) {
+  try {
+    const result = await request<{ signature?: string; failed?: boolean }>('/api/swap', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'execute', transaction, order }),
+    }, 40000);
+    const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
+    if (result?.failed === true) return { status: 'failed' as const, signature };
+    if (signature) return { status: 'complete' as const, signature };
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500 && error.status !== 429)
+      return { status: 'rejected' as const, message: error.message };
+  }
+  return { status: 'unknown' as const };
+}
+
+export function getPressure(mint: string, signal: AbortSignal) {
+  return request<Pressure | null>('/api/market?op=migration-index&token=' + encodeURIComponent(mint), { signal });
 }
