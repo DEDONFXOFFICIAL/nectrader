@@ -1,0 +1,9 @@
+export async function restoreWallet(): Promise<string | undefined> {
+  return undefined;
+}
+
+export async function connectWallet(): Promise<string> {
+  throw new Error('Open the Android development build on Seeker to connect its wallet.');
+}
+
+export async function disconnectWallet() {}

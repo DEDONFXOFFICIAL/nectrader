@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Nek Trader",
+    "slug": "nek-trader",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "nektrader",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/nek-mark.png",
+    "android": {
+      "package": "com.necflow.nektrader",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/nek-mark.png",
+        "backgroundColor": "#121214"
+      }
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/nek-mark.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-dev-client",
+        {
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#121214"
+        }
+      ]
+    ]
+  }
+}
