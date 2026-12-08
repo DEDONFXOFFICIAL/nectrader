@@ -7,3 +7,11 @@ export async function connectWallet(): Promise<string> {
 }
 
 export async function disconnectWallet() {}
+
+export async function prepareSolTransfer(_owner: string, _recipient: string, _amount: bigint): Promise<{ bytes: Uint8Array; minContextSlot: number }> {
+  throw new Error('Open NecTrader on Seeker to send SOL.');
+}
+
+export async function sendSol(_transfer: { bytes: Uint8Array; minContextSlot: number }): Promise<string> {
+  throw new Error('Open NecTrader on Seeker to send SOL.');
+}

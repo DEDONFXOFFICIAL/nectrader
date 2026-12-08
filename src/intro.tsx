@@ -7,11 +7,11 @@ type Frame = { text: string; hold: number };
 const type = (text: string, from: number, hold: number): Frame[] =>
   Array.from({ length: text.length - from }, (_, index) => ({ text: text.slice(0, from + index + 1), hold }));
 const frames = [
-  ...type('Nek Flow', 1, 105),
-  { text: 'Nek Flow', hold: 420 },
-  ...[7, 6, 5, 4, 3].map(length => ({ text: 'Nek Flow'.slice(0, length), hold: 66 })),
-  ...type('Nek Trader', 3, 100),
-  { text: 'Nek Trader', hold: 500 },
+  ...type('NecFlow', 1, 105),
+  { text: 'NecFlow', hold: 420 },
+  ...[6, 5, 4, 3].map(length => ({ text: 'NecFlow'.slice(0, length), hold: 66 })),
+  ...type('NecTrader', 3, 100),
+  { text: 'NecTrader', hold: 500 },
 ];
 
 export function Mark({ size = 37 }: { size?: number }) {
@@ -51,7 +51,7 @@ export function Intro({ onFinish }: { onFinish: () => void }) {
 
   return (
     <View style={styles.screen}>
-      <View style={styles.wordmark} accessible accessibilityLabel="Nek Trader">
+      <View style={styles.wordmark} accessible accessibilityLabel="NecTrader">
         <Mark size={76} />
         <Text style={styles.type} numberOfLines={1}>
           {current.text.slice(1, 3)}<Text style={styles.accent}>{current.text.slice(3)}</Text>

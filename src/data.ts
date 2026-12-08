@@ -23,7 +23,7 @@ const icons: Record<string, ImageSourcePropType> = {
 
 export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number };
 export type Wallet = { kind: 'preview' } | { kind: 'watch' | 'seeker'; address: string };
-export type Pool = { id: string; token: { id: string; symbol: string; name: string; logo?: string }; volume: number | null };
+export type Pool = { id: string; name: string; token: { id: string; symbol: string; name: string; logo?: string }; volume: number | null };
 export type Quote = { estimated: string; minimum: string; slippageBps: number };
 export type Side = 'buy' | 'sell';
 
@@ -72,8 +72,9 @@ async function request<T>(path: string, init: RequestInit = {}) {
   }
 }
 
-export function getRadar(signal: AbortSignal) {
-  return request<Pool[]>('/api/market?op=radar', { signal });
+export async function getRadar(signal: AbortSignal) {
+  const { rows } = await request<{ rows: Pool[] }>('/api/market?op=radar-page&page=1', { signal });
+  return rows.slice(0, 10);
 }
 
 export async function getHoldings(owner: string, signal: AbortSignal) {

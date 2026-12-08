@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Nek Trader",
-    "slug": "nek-trader",
+    "name": "NecTrader",
+    "slug": "nectrader",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "nektrader",
