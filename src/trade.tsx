@@ -1,6 +1,8 @@
-import { ArrowDown, ExternalLink, X } from 'lucide-react-native';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import ExternalLink from 'lucide-react-native/icons/external-link';
+import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getQuote, origin, previewAssets, solMint, units, usdcMint, type Asset, type Quote, type Side, type Wallet } from './data';
 import { body, colors, display, strong } from './theme';
@@ -67,8 +69,9 @@ export function Trade({ asset, wallet, initialSide, onClose }: {
 
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose} visible>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
         <SafeAreaView edges={['bottom']} style={styles.sheet}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
           <View style={styles.heading}>
             <View style={styles.headingText}>
               <Text accessibilityRole="header" style={styles.title}>Trade {asset.symbol}</Text>
@@ -118,15 +121,17 @@ export function Trade({ asset, wallet, initialSide, onClose }: {
           <Pressable accessibilityRole="link" onPress={openWebsite} style={styles.webLink}>
             <Text style={styles.webText}>Open NecFlow to trade</Text><ExternalLink size={15} color={colors.primary} />
           </Pressable>
+          </ScrollView>
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,.65)', justifyContent: 'flex-end', alignItems: 'center' },
-  sheet: { width: '100%', maxWidth: 520, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 12 },
+  sheet: { width: '100%', maxWidth: 520, backgroundColor: colors.panel, borderColor: colors.line, borderWidth: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '96%' },
+  sheetContent: { padding: 20, gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headingText: { flex: 1, minWidth: 0 },
   title: { color: colors.text, fontFamily: display, fontSize: 27 },
@@ -139,8 +144,8 @@ const styles = StyleSheet.create({
   selectedText: { color: colors.primary },
   field: { borderColor: colors.line, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: colors.bg },
   fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  amount: { flex: 1, minHeight: 42, color: colors.text, fontFamily: display, fontSize: 25, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
-  asset: { color: colors.text, fontFamily: strong, fontSize: 14 },
+  amount: { flex: 1, width: 0, minWidth: 0, minHeight: 42, color: colors.text, fontFamily: display, fontSize: 25, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
+  asset: { flexShrink: 0, color: colors.text, fontFamily: strong, fontSize: 14 },
   arrow: { alignItems: 'center' },
   primary: { minHeight: 47, backgroundColor: colors.primary, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
   primaryText: { color: colors.bg, fontFamily: strong, fontSize: 14 },
