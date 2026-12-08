@@ -2,6 +2,13 @@
 
 NecTrader is an Android wallet companion for [NecFlow](https://necflow.vercel.app). It uses Expo, React Native, and Solana Mobile's Seeker Connect SDK.
 
+## Download the Android preview
+
+Install the signed ARM64 preview on Seeker. See the release page for the APK checksum and testing status.
+
+- [Download the NecTrader APK](https://github.com/DEDONFXOFFICIAL/nectrader/releases/download/v1.0.0-preview.1/NecTrader-preview-arm64.apk)
+- [Android preview release notes](https://github.com/DEDONFXOFFICIAL/nectrader/releases/tag/v1.0.0-preview.1)
+
 ## Run locally
 
 ```sh
