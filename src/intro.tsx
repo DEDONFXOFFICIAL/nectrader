@@ -8,6 +8,8 @@ const mark = require('../assets/nek-mark.png');
 type Beat = { suffix: string; duration: number; blink?: boolean };
 const logoHold = 780;
 const logoSettled = 1580;
+const prefixStarts = 1430;
+const glyphSpace = 220;
 const join = -4;
 const lineHeight = 48;
 const type = (word: string, interval: number, hold: number): Beat[] =>
@@ -72,33 +74,45 @@ export function Intro({ onFinish }: { onFinish: () => void }) {
   const markSize = Math.min(74, stageWidth * 0.22);
   const bigScale = Math.min(stageWidth * 0.62, 235) / markSize;
   const ready = width > 0 && widths.every(value => value > 0) && reduce !== undefined;
-  const shrink = useDerivedValue(() => reduce ? 1 : morphEase(progress(elapsed.value, logoHold, logoSettled)));
+  const scale = useDerivedValue(() => reduce ? 1 : bigScale + (1 - bigScale) * morphEase(progress(elapsed.value, logoHold, logoSettled)));
   const beat = useDerivedValue(() => {
     let index = timeline.length - 1;
     while (index > 0 && elapsed.value < timeline[index].start) index--;
     return index;
   });
-  const visible = useDerivedValue(() => reduce ? finalPhrase : timeline[beat.value].phrase);
-  const stage = useAnimatedStyle(() => {
-    const currentWidth = widths[visible.value];
+  const lettering = useDerivedValue(() => {
+    if (reduce) return { phrase: finalPhrase, width: widths[finalPhrase] };
     const index = beat.value;
-    const previousWidth = reduce || index === 0 ? currentWidth : widths[timeline[index - 1].phrase];
-    const settle = settleEase(progress(elapsed.value, timeline[index].start, timeline[index].start + 85));
-    const wordWidth = previousWidth + (currentWidth - previousWidth) * settle;
+    const { phrase, start } = timeline[index];
+    const width = widths[phrase];
+    if (index === 0) return { phrase, width: width * settleEase(progress(elapsed.value, prefixStarts, logoSettled)) };
+
+    const previous = timeline[index - 1].phrase;
+    const previousWidth = widths[previous];
+    const reveal = settleEase(progress(elapsed.value, start, start + 85));
     return {
-      opacity: !ready ? 0 : reduce ? 1 : 1 - settleEase(progress(elapsed.value, duration - 260, duration)),
-      transform: [{ translateX: -(markSize + (wordWidth + join) * shrink.value) / 2 }],
+      phrase: reveal < 1 && previousWidth > width ? previous : phrase,
+      width: previousWidth + (width - previousWidth) * reveal,
     };
   });
-  const markScale = useAnimatedStyle(() => ({ transform: [{ scale: bigScale + (1 - bigScale) * shrink.value }] }));
-  const word = useAnimatedStyle(() => ({ opacity: reduce ? 1 : progress(elapsed.value, 1170, logoSettled) }));
+  const visible = useDerivedValue(() => lettering.value.phrase);
+  const stage = useAnimatedStyle(() => {
+    const markInset = markSize * (scale.value - 1) / 2;
+    const right = Math.max(markSize + markInset, markSize + join + lettering.value.width);
+    return {
+      opacity: !ready ? 0 : reduce ? 1 : 1 - settleEase(progress(elapsed.value, duration - 260, duration)),
+      transform: [{ translateX: (markInset - right) / 2 }],
+    };
+  });
+  const markScale = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const clip = useAnimatedStyle(() => ({ width: lettering.value.width }));
   const caret = useAnimatedStyle(() => {
     const { start, blink } = timeline[beat.value];
     const cycle = (elapsed.value - start) % 680;
     const blinkOpacity = 1 - progress(cycle, 340, 425) + progress(cycle, 600, 675);
     return {
       opacity: reduce || elapsed.value < logoSettled ? 0 : blink ? blinkOpacity : 1,
-      transform: [{ translateX: widths[visible.value] + 3 }],
+      transform: [{ translateX: lettering.value.width + 3 }],
     };
   });
 
@@ -130,16 +144,20 @@ export function Intro({ onFinish }: { onFinish: () => void }) {
 
   return (
     <View style={styles.screen} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-      <Animated.View style={[styles.anchor, { width: markSize + 220 }, stage]} accessible accessibilityLabel="NecTrader">
+      <Animated.View style={[styles.anchor, { width: markSize + glyphSpace }, stage]} accessible accessibilityLabel="NecTrader">
         <Animated.View style={[styles.mark, markScale]}><Mark size={markSize} /></Animated.View>
-        <Animated.View importantForAccessibility="no-hide-descendants" aria-hidden style={[styles.words, { left: markSize + join }, word]}>
-          {phrases.map((suffix, index) => (
-            <Word key={suffix} suffix={suffix} index={index} visible={visible} onMeasure={measured => {
-              setWidths(previous => previous[index] === measured ? previous : previous.map((value, i) => i === index ? measured : value));
-            }} />
-          ))}
+        <View importantForAccessibility="no-hide-descendants" aria-hidden style={[styles.words, { left: markSize + join }]}>
+          <Animated.View style={[styles.clip, clip]}>
+            <View style={styles.variants}>
+              {phrases.map((suffix, index) => (
+                <Word key={suffix} suffix={suffix} index={index} visible={visible} onMeasure={measured => {
+                  setWidths(previous => previous[index] === measured ? previous : previous.map((value, i) => i === index ? measured : value));
+                }} />
+              ))}
+            </View>
+          </Animated.View>
           <Animated.View style={[styles.cursor, caret]} />
-        </Animated.View>
+        </View>
       </Animated.View>
     </View>
   );
@@ -150,6 +168,8 @@ const styles = StyleSheet.create({
   anchor: { position: 'absolute', left: '50%', top: '50%', marginTop: -lineHeight / 2, height: lineHeight, justifyContent: 'center' },
   mark: { alignSelf: 'flex-start' },
   words: { position: 'absolute', top: 0, right: 0, height: lineHeight },
+  clip: { position: 'absolute', top: 0, left: 0, height: lineHeight, overflow: 'hidden' },
+  variants: { position: 'absolute', top: 0, left: 0, width: glyphSpace, height: lineHeight },
   type: { position: 'absolute', left: 0, top: 0, fontFamily: display, fontSize: 37, lineHeight, includeFontPadding: false, letterSpacing: -1.8, color: colors.text },
   accent: { color: colors.primary },
   cursor: { position: 'absolute', left: 0, top: 12, bottom: 9, width: 2, backgroundColor: colors.primary },
