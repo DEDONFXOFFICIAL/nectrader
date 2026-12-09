@@ -3,7 +3,7 @@ import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { executeQuote, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, withinBalance, type Asset, type Quote, type Side } from './data';
+import { executeQuote, findToken, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Quote, type Side } from './data';
 import { signWalletSwap } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -25,21 +25,24 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
   );
 }
 
-export function Trade({ asset, assets, featured, owner, initialSide, onClose, onSettled }: {
-  asset: Asset; assets: Asset[]; featured: Asset[]; owner: string; initialSide: Side; onClose: () => void; onSettled: () => void;
+export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose, onSettled }: {
+  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; presetAmount?: string; onClose: () => void;
+  onSettled: (receipt?: { signature: string; mint: string; amount: string }) => void;
 }) {
   const [side, setSide] = useState(initialSide);
   const [wallets] = useState(() => assets.length ? assets : [solAsset]);
-  const [destinations] = useState(() => unique([asset, solAsset, usdcAsset, ...featured, ...assets]));
+  const [destinations, setDestinations] = useState(() => unique([asset, solAsset, usdcAsset, ...assets]));
+  const [destinationMint, setDestinationMint] = useState('');
   const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(presetAmount ?? '');
   const [quote, setQuote] = useState<Quote>();
   const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState<'quote' | 'wallet' | 'submit'>();
+  const [busy, setBusy] = useState<'token' | 'quote' | 'wallet' | 'submit'>();
   const [finished, setFinished] = useState<{ signature?: string }>();
   const pending = useRef(false);
   const request = useRef<AbortController | null>(null);
-  const [buyTarget] = useState(() => asset.mint === solMint ? featured.find(item => item.mint !== solMint)?.mint ?? usdcMint : asset.mint);
+  const plannedQuote = useRef(Boolean(presetAmount));
+  const buyTarget = asset.mint === solMint ? usdcMint : asset.mint;
   const preferredPay = selection.pay ?? (side === 'buy' ? solMint : asset.mint);
   const preferredReceive = selection.receive ?? (side === 'buy' ? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
   const paying = wallets.find(item => item.mint === preferredPay && item.mint !== preferredReceive) ??
@@ -52,6 +55,14 @@ export function Trade({ asset, assets, featured, owner, initialSide, onClose, on
   const locked = Boolean(busy || finished);
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (!plannedQuote.current || !hasFunds) return;
+    const timer = setTimeout(() => {
+      plannedQuote.current = false;
+      void review();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   function clearQuote() {
     setQuote(undefined);
@@ -72,6 +83,29 @@ export function Trade({ asset, assets, featured, owner, initialSide, onClose, on
     if (!pending.current) onClose();
   }
 
+  async function addDestination() {
+    const mint = destinationMint.trim();
+    if (pending.current || !validAddress(mint)) return;
+    if (mint === paying.mint) { setNotice('Choose a different token to receive.'); return; }
+    const controller = new AbortController();
+    request.current = controller;
+    pending.current = true;
+    setBusy('token');
+    clearQuote();
+    try {
+      const token = await findToken(mint, controller.signal);
+      if (controller.signal.aborted) return;
+      setDestinations(items => unique([...items, token]));
+      selectReceive(token.mint);
+      setDestinationMint('');
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : 'Could not find this token.');
+    } finally {
+      pending.current = false;
+      if (!controller.signal.aborted) setBusy(undefined);
+    }
+  }
+
   async function review() {
     if (!hasFunds || pending.current || finished) return;
     const controller = new AbortController();
@@ -80,7 +114,7 @@ export function Trade({ asset, assets, featured, owner, initialSide, onClose, on
     setNotice('');
     setBusy('quote');
     try {
-      const result = await getQuote(paying.mint, receiving.mint, normalized, owner, controller.signal);
+      const result = await getQuote(paying.mint, receiving.mint, normalized, owner, controller.signal, side === 'sell');
       if (!controller.signal.aborted) setQuote(result);
     } catch (error) {
       if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : 'The quote is unavailable.');
@@ -107,7 +141,7 @@ export function Trade({ asset, assets, featured, owner, initialSide, onClose, on
         case 'complete':
           setFinished({ signature: result.signature });
           setNotice('Jupiter completed the swap. Your balances are refreshing.');
-          onSettled();
+          onSettled({ signature: result.signature, mint: paying.mint, amount: normalized });
           break;
         case 'failed':
           setFinished({ signature: result.signature });
@@ -167,9 +201,24 @@ export function Trade({ asset, assets, featured, owner, initialSide, onClose, on
               <Text style={styles.note}>You receive</Text>
               <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={receiving.mint}
                 disabled={locked} onSelect={selectReceive} />
+              <TextInput accessibilityLabel="Receive token mint" autoCapitalize="none" autoCorrect={false} editable={!locked}
+                placeholder="Paste another token mint" placeholderTextColor={colors.muted} value={destinationMint} maxLength={44}
+                style={styles.amount} onChangeText={setDestinationMint} />
+              {destinationMint.length > 0 && <Pressable accessibilityRole="button" style={styles.choice}
+                disabled={locked || !validAddress(destinationMint.trim())} onPress={() => void addDestination()}>
+                <Text style={styles.buttonText}>{busy === 'token' ? 'Checking mint…' : 'Use this token'}</Text>
+              </Pressable>}
               {quote && <>
                 <Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
                 <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.</Text>
+                {side === 'sell' && <>
+                  <Text style={styles.note}>{quote.priceImpactPercent === undefined
+                    ? 'Price impact is unavailable for this quote.'
+                    : `Estimated price impact ${new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(quote.priceImpactPercent)}%.`}</Text>
+                  <Text style={styles.note}>{quote.exitPool
+                    ? `This amount is ${new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 }).format(quote.exitPool.sharePercent)}% of the tokens held by ${quote.exitPool.name}. Jupiter can route through other pools.`
+                    : 'Main-pool token reserves are unavailable.'}</Text>
+                </>}
                 <Text style={styles.note}>Quote by Jupiter. Review the fees in your wallet before approving.</Text>
               </>}
             </View>

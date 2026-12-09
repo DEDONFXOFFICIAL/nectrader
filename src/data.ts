@@ -6,44 +6,45 @@ export const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
 const icons: Record<string, ImageSourcePropType> = {
-  SOL: require('../assets/tokens/sol.webp'),
-  BONK: require('../assets/tokens/bonk.webp'),
-  JUP: require('../assets/tokens/jup.webp'),
-  USDC: require('../assets/tokens/usdc.webp'),
-  USDT: require('../assets/tokens/usdt.webp'),
-  USDG: require('../assets/tokens/usdg.webp'),
-  WIF: require('../assets/tokens/wif.webp'),
-  JTO: require('../assets/tokens/jto.webp'),
-  POPCAT: require('../assets/tokens/popcat.webp'),
-  PYTH: require('../assets/tokens/pyth.webp'),
-  RAY: require('../assets/tokens/ray.webp'),
-  HNT: require('../assets/tokens/hnt.webp'),
-  ORCA: require('../assets/tokens/orca.webp'),
+  [solMint]: require('../assets/tokens/sol.webp'),
+  [usdcMint]: require('../assets/tokens/usdc.webp'),
+  DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263: require('../assets/tokens/bonk.webp'),
+  JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN: require('../assets/tokens/jup.webp'),
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: require('../assets/tokens/usdt.webp'),
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH': require('../assets/tokens/usdg.webp'),
+  EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm: require('../assets/tokens/wif.webp'),
+  jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL: require('../assets/tokens/jto.webp'),
+  '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr': require('../assets/tokens/popcat.webp'),
+  HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3: require('../assets/tokens/pyth.webp'),
+  '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R': require('../assets/tokens/ray.webp'),
+  hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux: require('../assets/tokens/hnt.webp'),
+  orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE: require('../assets/tokens/orca.webp'),
 };
 
-export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number };
-export type Pool = {
-  id: string; name: string; token: { id: string; symbol: string; name: string; logo?: string };
-  volume: number | null; liquidity: number | null; change: number | null; dex: string;
-};
-export type Quote = { estimated: string; minimum: string; slippageBps: number; transaction: string; order: string; expiresAt: number };
-export type Pressure = { poolName: string; score: number | null; basis: 'usd' | 'swaps'; sampleSize: number; windowMinutes: number };
+export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number; logo?: string };
+export type Quote = { estimated: string; minimum: string; slippageBps: number; transaction: string; order: string; expiresAt: number;
+  priceImpactPercent?: number; exitPool?: { name: string; sharePercent: number } };
+export type Pressure = { poolName: string; score: number | null; basis: 'usd' | 'swaps'; sampleSize: number;
+  windowHours: number; coverage: 'pool' | 'sample'; asOf: number };
+export type Position = { entry: number | null; percentEarlier: number | null; peers: number; trades: number;
+  first: number | null; last: number | null };
+export type WeeklyOutcome = { change: number; from: number; to: number };
 export type Side = 'buy' | 'sell';
 
 export const solAsset: Asset = { mint: solMint, symbol: 'SOL', name: 'Solana', balance: '0' };
 export const usdcAsset: Asset = { mint: usdcMint, symbol: 'USDC', name: 'USD Coin', balance: '0' };
-export const fromPool = ({ token }: Pool): Asset => ({ mint: token.id, symbol: token.symbol, name: token.name, balance: '0' });
 
 export const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-export const compactUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
 const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
 export function units(value: string) {
   if (Number(value) > 0 && Number(value) < 0.000001) return value;
   return quantity.format(Number(value));
 }
 
-export function tokenIcon(symbol: string, url?: string) {
-  return icons[symbol] ?? (url?.startsWith('https://') ? { uri: url } : undefined);
+export function tokenIcon(mint: string, url?: string) {
+  if (icons[mint]) return icons[mint];
+  if (url && /^https:\/\/(?:coin-images\.coingecko\.com|assets\.coingecko\.com|assets\.geckoterminal\.com)\//.test(url))
+    return { uri: origin + '/_next/image?' + new URLSearchParams({ url, w: '96', q: '75' }) };
 }
 
 export function validAddress(value: string) {
@@ -76,9 +77,11 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 1200
   }
 }
 
-export async function getRadar(signal: AbortSignal) {
-  const { rows } = await request<{ rows: Pool[] }>('/api/market?op=radar-page&page=1', { signal });
-  return rows.slice(0, 10);
+export function getPosition(mint: string, owner: string, signal: AbortSignal) {
+  return request<Position>('/api/trader', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mint, owner }),
+  });
 }
 
 export async function getHoldings(owner: string, signal: AbortSignal) {
@@ -103,10 +106,10 @@ export function withinBalance(amount: string, balance: string) {
   return value > 0n && value <= BigInt(available + remainder.padEnd(places, '0'));
 }
 
-export async function getQuote(source: string, destination: string, amount: string, owner: string, signal: AbortSignal) {
+export async function getQuote(source: string, destination: string, amount: string, owner: string, signal: AbortSignal, includeExitCost = false) {
   const quote = await request<Quote>('/api/swap', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'quote', source, destination, amount, owner }),
+    body: JSON.stringify({ action: 'quote', source, destination, amount, owner, includeExitCost }),
   }, 25000);
   if (!quote || typeof quote.transaction !== 'string' || !quote.transaction || typeof quote.order !== 'string' || !quote.order ||
       typeof quote.estimated !== 'string' || !decimal.test(quote.estimated) || typeof quote.minimum !== 'string' || !decimal.test(quote.minimum) ||
@@ -134,5 +137,30 @@ export async function executeQuote(transaction: string, order: string) {
 }
 
 export function getPressure(mint: string, signal: AbortSignal) {
-  return request<Pressure | null>('/api/market?op=migration-index&token=' + encodeURIComponent(mint), { signal });
+  return request<Pressure | null>('/api/market?op=migration-index&hours=1&token=' + encodeURIComponent(mint), { signal });
+}
+
+export async function findToken(mint: string, signal: AbortSignal) {
+  const data = await request<{ address: string | null; symbol?: string; name?: string; logo?: string }>(
+    '/api/market?op=token&token=' + encodeURIComponent(mint), { signal },
+  );
+  if (data.address !== mint || !data.symbol || !data.name) throw new Error('No matching Solana token was found.');
+  return { mint, symbol: data.symbol, name: data.name, logo: data.logo, balance: '0' };
+}
+
+export async function getWeeklyOutcome(mint: string, triggered: number, signal: AbortSignal): Promise<WeeklyOutcome | null> {
+  const day = 86_400_000;
+  const age = Date.now() - triggered;
+  if (age < 7 * day || age >= 90 * day) return null;
+  const { points } = await request<{ points?: [number, number][] }>(
+    '/api/market?' + new URLSearchParams({ op: 'chart', token: mint, days: age < 29 * day ? '30' : '90' }), { signal },
+  );
+  const nearest = (target: number) => points?.reduce<[number, number] | undefined>((best, point) => {
+    if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) || point[1] <= 0) return best;
+    const distance = Math.abs(point[0] - target);
+    return distance <= 12 * 3_600_000 && (!best || distance < Math.abs(best[0] - target)) ? point : best;
+  }, undefined);
+  const start = nearest(triggered);
+  const finish = nearest(triggered + 7 * day);
+  return start && finish ? { change: (finish[1] / start[1] - 1) * 100, from: start[0], to: finish[0] } : null;
 }

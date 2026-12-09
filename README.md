@@ -24,9 +24,11 @@ Connect a Seeker over USB or start an Android emulator before running the Androi
 - **Send** prepares a SOL transfer. The sender approves it in the device wallet. It uses public Solana mainnet RPC by default. Set `EXPO_PUBLIC_SOLANA_RPC_URL` to a client-safe mainnet RPC URL to override it.
 - **Receive** shares a Solana public address as text or a QR code.
 - **Buy and Sell** show a live Jupiter quote from the NecFlow backend. Select the pair and amount, then review the quote and approve in your wallet. NecTrader submits the signed swap through the backend and refreshes balances.
-- **Featured** lists the first ten pools in NecFlow's default Migration Radar order. Tap a pool for a brief with Flow Pressure, pool activity, and an example of a liquidity route. The feed refreshes in the foreground and when the app reopens.
-- **Migration alerts** appear in-app when a pool enters the top ten or climbs at least three places between refreshes.
-- **Perpetuals** has a dedicated tab for planned trading support.
+- **You versus the crowd** compares the earliest purchase found for the connected address with the first purchases of other sampled buyers. Each result shows its trade count, peer count, and dates. A recent sample cannot establish what all early buyers still hold.
+- **Exit cost** shows Jupiter’s price impact and minimum output when available. A separate comparison shows the planned sell size against the token balance of the main pool. Jupiter can route a swap through several pools.
+- **Exit plans** save a threshold and sell amount on this device. Valid readings below the threshold must span 30 minutes while the app is active. A gap resets the timer. The app opens a live quote for review when you select a triggered plan. You approve the swap with your connected wallet.
+- **Signal records** include the trigger time and the signature of a confirmed plan exit. The app can compare recorded prices around the trigger and seven days later when coverage exists. This is a market price comparison. A signed transaction lets you check the actual exit separately.
+- **Graveyard look-alikes** require historical holder and Flow Pressure snapshots over comparable stages. The position view explains the missing coverage.
 
 The supplied N mark shrinks into the centered wordmark. The title types “NecFlow,” erases “Flow,” and types “Trader.” With reduced motion enabled, the final wordmark appears briefly.
 

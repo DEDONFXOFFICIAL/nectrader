@@ -8,30 +8,29 @@ import ArrowDownToLine from 'lucide-react-native/icons/arrow-down-to-line';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import ArrowUpFromLine from 'lucide-react-native/icons/arrow-up-from-line';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
-import ExternalLink from 'lucide-react-native/icons/external-link';
 import LogOut from 'lucide-react-native/icons/log-out';
-import Radar from 'lucide-react-native/icons/radar';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { compactUsd, fromPool, getHoldings, origin, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, type Asset, type Pool, type Side } from '../src/data';
-import { FeaturedBrief } from '../src/brief';
+import { getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, withinBalance, type Asset, type Side } from '../src/data';
+import { ExitPlanPanel } from '../src/exit-plan-panel';
+import { useExitPlans } from '../src/exit-plans';
 import { Intro, Mark } from '../src/intro';
-import { useRadar } from '../src/radar';
+import { PositionBrief } from '../src/position';
 import { connectWallet, disconnectWallet, restoreWallet } from '../src/seeker';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
 
-const sections = ['Wallet', 'Alerts', 'Perpetuals'] as const;
+const sections = ['Wallet', 'Exit plans'] as const;
 
-function TokenMark({ symbol, logo }: { symbol: string; logo?: string }) {
-  const image = tokenIcon(symbol, logo);
+function TokenMark({ asset }: { asset: Asset }) {
+  const image = tokenIcon(asset.mint, asset.logo);
   return (
     <View style={styles.tokenMark} accessible={false}>
-      {image ? <Image source={image} style={styles.tokenImage} /> : <Text style={styles.monogram}>{symbol.slice(0, 2)}</Text>}
+      {image && <Image source={image} style={styles.tokenImage} />}
     </View>
   );
 }
@@ -58,14 +57,14 @@ export default function PortfolioScreen() {
   const [holds, setHolds] = useState<{ owner: string; rows?: Asset[]; partial?: boolean; error?: string }>();
   const [section, setSection] = useState<(typeof sections)[number]>('Wallet');
   const [transfer, setTransfer] = useState<TransferMode>();
-  const [trade, setTrade] = useState<{ asset: Asset; side: Side }>();
-  const [featured, setFeatured] = useState<Pool>();
+  const [trade, setTrade] = useState<{ asset: Asset; side: Side; presetAmount?: string }>();
+  const [position, setPosition] = useState<Asset>();
+  const [planMint, setPlanMint] = useState<string>();
   const finish = useCallback(() => setIntro(false), []);
   const holdings = holds?.owner === owner ? holds : undefined;
   const assets = holdings?.rows ?? [];
   const sol = assets.find(asset => asset.mint === solMint);
-  const radar = useRadar(Boolean(owner) && !intro, refresh);
-  const { markRead } = radar;
+  const exitPlans = useExitPlans(owner);
 
   useEffect(() => {
     let active = true;
@@ -74,10 +73,6 @@ export default function PortfolioScreen() {
     }).catch(() => {});
     return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    if (section === 'Alerts' && radar.unread) markRead();
-  }, [section, radar.unread, markRead]);
 
   useEffect(() => {
     if (!owner) return;
@@ -89,8 +84,6 @@ export default function PortfolioScreen() {
     });
     return () => controller.abort();
   }, [owner, refresh]);
-
-  const open = (url: string) => void Linking.openURL(url).catch(() => setNotice('Could not open NecFlow.'));
 
   async function connect() {
     if (connection.current) return;
@@ -123,6 +116,7 @@ export default function PortfolioScreen() {
     setOwner(undefined);
     setSection('Wallet');
     setHolds(undefined);
+    setPlanMint(undefined);
     setNotice('');
   }
 
@@ -145,7 +139,7 @@ export default function PortfolioScreen() {
             <View style={styles.header}>
               <View style={styles.brand} accessible accessibilityLabel="NecTrader"><Mark size={34} /><Text style={styles.headerMark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
               <View style={styles.headerIcons}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Refresh wallet and radar" style={styles.iconButton}
+                <Pressable accessibilityRole="button" accessibilityLabel="Refresh wallet balances" style={styles.iconButton}
                   onPress={() => setRefresh(value => value + 1)}>
                   <RefreshCw size={18} color={colors.text} />
                 </Pressable>
@@ -159,7 +153,7 @@ export default function PortfolioScreen() {
               {sections.map(item => (
                 <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
                   style={[styles.tab, section === item && styles.activeTab]} onPress={() => setSection(item)}>
-                  <Text style={[styles.buttonText, section === item && styles.accent]}>{item}{item === 'Alerts' && radar.unread ? ' ' + radar.unread : ''}</Text>
+                  <Text style={[styles.buttonText, section === item && styles.accent]}>{item}</Text>
                 </Pressable>
               ))}
             </View>
@@ -186,39 +180,15 @@ export default function PortfolioScreen() {
                   </Pressable>
                 </View>
               </View>
-              <View style={styles.radar}>
-                <View style={styles.between}>
-                  <View style={styles.row}><Radar size={16} color={colors.primary} /><Text accessibilityRole="header" style={styles.sectionTitle}>Featured</Text></View>
-                  <Pressable accessibilityRole="link" accessibilityLabel="Open Migration Radar in NecFlow" hitSlop={10}
-                    style={styles.smallAction} onPress={() => open(origin + '/app/migration-radar')}>
-                    <ExternalLink size={15} color={colors.primary} />
-                  </Pressable>
-                </View>
-                <Text style={styles.mini}>Top 10 trending pools from NecFlow’s Migration Radar</Text>
-                {radar.pools?.length ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.radarStrip}>
-                    {radar.pools.map((pool, index) => (
-                      <Pressable key={pool.id} accessibilityRole="button" accessibilityLabel={'Open brief for ' + pool.name + ', rank ' + (index + 1)}
-                        style={styles.radarToken} onPress={() => setFeatured(pool)}>
-                        <TokenMark symbol={pool.token.symbol} logo={pool.token.logo} />
-                        <View><Text style={styles.symbol}>#{index + 1} {pool.token.symbol}</Text>
-                          {typeof pool.volume !== 'number' ? null : <Text style={styles.mini}>{compactUsd.format(pool.volume)} vol</Text>}
-                        </View>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                ) : <Text style={styles.muted}>{radar.error ?? (radar.pools ? 'No trending pools in the feed.' : 'Loading trending pools…')}</Text>}
-                {radar.error && radar.pools?.length ? <Text style={styles.mini}>Showing the last available rankings.</Text> : null}
-              </View>
               <View style={styles.between}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>Assets</Text>
+                <Text accessibilityRole="header" style={styles.sectionTitle}>Your holdings</Text>
                 <Text style={styles.mini}>{assets.length ? assets.length + ' tokens' : ''}</Text>
               </View>
               <View style={styles.assets}>
                 {assets.map(asset => (
-                  <Pressable key={asset.mint} accessibilityRole="button" accessibilityLabel={'Buy or sell ' + asset.symbol}
-                    style={({ pressed }) => [styles.assetRow, pressed && styles.dim]} onPress={() => setTrade({ asset, side: 'buy' })}>
-                    <TokenMark symbol={asset.symbol} />
+                  <Pressable key={asset.mint} accessibilityRole="button" accessibilityLabel={'Open your ' + asset.symbol + ' position'}
+                    style={({ pressed }) => [styles.assetRow, pressed && styles.dim]} onPress={() => setPosition(asset)}>
+                    <TokenMark asset={asset} />
                     <View style={styles.assetName}><Text style={styles.symbol}>{asset.symbol}</Text><Text style={styles.mini} numberOfLines={1}>{asset.name}</Text></View>
                     <View style={styles.amounts}><Text style={styles.symbol}>{units(asset.balance)}</Text>
                       {asset.price === undefined ? null : <Text style={styles.mini}>{usd.format(asset.price * Number(asset.balance))}</Text>}
@@ -229,47 +199,32 @@ export default function PortfolioScreen() {
                 {(!assets.length || holdings?.partial || holdings?.error) && <Text style={styles.assetState}>{holdings?.error ?? (holdings?.partial ? 'Some token balances are unavailable.' :
                   holdings?.rows ? 'This wallet holds no tokens.' : 'Loading balances…')}</Text>}
               </View>
-            </> : section === 'Alerts' ? (
-              <View style={styles.radar}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>Migration alerts</Text>
-                <Text style={styles.muted}>See which pools enter the top ten or climb at least three places in NecFlow’s Radar.</Text>
-                {radar.error && <Text accessibilityLiveRegion="polite" style={styles.muted}>{radar.error}</Text>}
-                {radar.alerts.length ? (
-                  <View style={styles.assets}>
-                    {radar.alerts.map(alert => (
-                      <Pressable key={alert.id} accessibilityRole="link" style={styles.assetRow}
-                        onPress={() => open(origin + '/app/migration-index?token=' + encodeURIComponent(alert.token))}>
-                        <TokenMark symbol={alert.symbol} />
-                        <View style={styles.assetName}>
-                          <Text style={styles.symbol}>{alert.pool}</Text>
-                          <Text style={styles.mini}>{alert.from === null ? 'Entered at #' + alert.rank : 'Rose from #' + alert.from + ' to #' + alert.rank}</Text>
-                          <Text style={styles.mini}>{new Date(alert.at).toLocaleString()}</Text>
-                        </View>
-                        <ChevronRight size={17} color={colors.muted} />
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : <Text style={styles.empty}>{radar.pools ? 'No new rank changes yet.' : 'Alerts appear after Radar loads.'}</Text>}
-              </View>
-            ) : (
-              <View style={styles.balanceCard}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>Perpetuals</Text>
-                <Text style={styles.muted}>Perpetual futures trading is planned for this space.</Text>
-              </View>
+            </> : (
+              <ExitPlanPanel key={planMint} assets={assets} selected={planMint} {...exitPlans}
+                onSave={exitPlans.save} onRemove={exitPlans.remove}
+                onReview={(asset, amount) => setTrade({ asset, side: 'sell', presetAmount: amount })} />
             )}
             {notice ? <Text style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
       )}
-      {owner && featured && (
-        <FeaturedBrief key={featured.id} pool={featured} onClose={() => setFeatured(undefined)}
-          onIndex={() => open(origin + '/app/migration-index?token=' + encodeURIComponent(featured.token.id))}
-          onTrade={() => { setTrade({ asset: fromPool(featured), side: 'buy' }); setFeatured(undefined); }} />
+      {owner && position && (
+        <PositionBrief key={position.mint} asset={position} owner={owner} onClose={() => setPosition(undefined)}
+          onBuy={() => { setTrade({ asset: position, side: 'buy' }); setPosition(undefined); }}
+          onSell={() => { setTrade({ asset: position, side: 'sell' }); setPosition(undefined); }}
+          onPlan={() => { setPlanMint(position.mint); setSection('Exit plans'); setPosition(undefined); }} />
       )}
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
-          featured={(radar.pools ?? []).map(fromPool).filter(asset => validAddress(asset.mint))} owner={owner} initialSide={trade.side}
-          onClose={() => setTrade(undefined)} onSettled={() => setRefresh(value => value + 1)} />
+          owner={owner} initialSide={trade.side} presetAmount={trade.presetAmount}
+          onClose={() => setTrade(undefined)} onSettled={receipt => {
+            const amount = trade.presetAmount;
+            if (receipt && amount && receipt.mint === trade.asset.mint
+              && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
+              exitPlans.recordExecution(receipt.mint, receipt.signature);
+            }
+            setRefresh(value => value + 1);
+          }} />
       )}
       {owner && transfer && (
         <WalletTransfer key={transfer} mode={transfer} owner={owner} onClose={() => setTransfer(undefined)}
@@ -311,13 +266,9 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 5, marginTop: 9 },
   action: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, minHeight: 53, paddingVertical: 5, backgroundColor: colors.raised, borderRadius: 9, borderWidth: 1, borderColor: colors.line },
   actionText: { color: colors.text, fontFamily: strong, fontSize: 11, textAlign: 'center' },
-  radar: { gap: 6 },
   sectionTitle: { color: colors.text, fontFamily: display, fontSize: 19 },
-  radarStrip: { gap: 7, paddingRight: 3, paddingBottom: 1 },
-  radarToken: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 8, paddingVertical: 5, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.line, borderRadius: 9 },
   tokenMark: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   tokenImage: { width: '100%', height: '100%' },
-  monogram: { color: colors.primary, fontFamily: strong, fontSize: 11 },
   symbol: { color: colors.text, fontFamily: strong, fontSize: 14, fontVariant: ['tabular-nums'] },
   mini: { color: colors.muted, fontFamily: body, fontSize: 11, lineHeight: 16, fontVariant: ['tabular-nums'] },
   assets: { borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel },
