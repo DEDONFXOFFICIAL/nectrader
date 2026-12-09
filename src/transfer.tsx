@@ -1,11 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
 import { useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView,
+  Keyboard, Linking, Modal, Platform, Pressable, ScrollView,
   Share, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { validAddress } from './data';
+import { KeyboardFrame } from './keyboard-frame';
 import { prepareSolTransfer, sendSol } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -95,9 +96,9 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
 
   return (
     <Modal visible animationType="slide" transparent onRequestClose={close}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.backdrop}>
+      <KeyboardFrame style={styles.backdrop}>
         <View accessibilityViewIsModal style={styles.sheet}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.content}>
             <Text style={styles.network}>Solana mainnet</Text>
             <Text accessibilityRole="header" style={styles.title}>{mode === 'send' ? 'Send SOL' : 'Receive on Solana'}</Text>
             {mode === 'receive' ? (
@@ -144,14 +145,14 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
                   placeholder="0.00" placeholderTextColor={colors.muted} maxLength={30} style={styles.input} />
                 {destination === owner && <Text style={styles.copy}>Enter a different Solana address.</Text>}
                 <Action label="Review send" primary disabled={!amount || destination === owner || !validAddress(destination)}
-                  onPress={() => setReview({ recipient: destination, input: input.trim(), amount })} />
+                  onPress={() => { Keyboard.dismiss(); setReview({ recipient: destination, input: input.trim(), amount }); }} />
               </>
             )}
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.copy}>{notice}</Text> : null}
             <Action label="Close" disabled={busy} onPress={close} />
           </ScrollView>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardFrame>
     </Modal>
   );
 }

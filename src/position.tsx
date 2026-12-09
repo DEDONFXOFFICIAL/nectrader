@@ -9,8 +9,8 @@ import { body, colors, display, strong } from './theme';
 const time = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const percent = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan, onResearch }: {
-  asset: Asset; owner: string; onClose: () => void; onBuy: () => void; onSell: (amount?: string) => void;
+export function PositionBrief({ asset, owner, onClose, onStables, onMigrate, onPlan, onResearch }: {
+  asset: Asset; owner: string; onClose: () => void; onStables: (amount?: string) => void; onMigrate: () => void;
   onPlan: () => void; onResearch: () => void;
 }) {
   const [position, setPosition] = useState<Position | null>();
@@ -51,6 +51,14 @@ export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan, on
                 <X size={20} color={colors.text} />
               </Pressable>
             </View>
+            <View style={styles.row}>
+              <Pressable accessibilityRole="button" onPress={() => onStables()} style={[styles.button, styles.action]}>
+                <Text style={styles.subhead}>Sell to stables</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={onMigrate} style={[styles.button, styles.action, styles.primary]}>
+                <Text style={styles.primaryText}>Migrate</Text>
+              </Pressable>
+            </View>
             <View style={styles.block}>
               <Text accessibilityRole="header" style={styles.subhead}>You versus the crowd</Text>
               {ranking != null && <Text style={styles.score}>{percent.format(ranking)}%</Text>}
@@ -68,12 +76,8 @@ export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan, on
                 <Text style={styles.copy}>{pressure.sampleSize} reported swaps in {pressure.poolName} over the last hour.</Text>
               </> : <Text style={styles.copy}>{pressure === undefined && mint !== solMint ? 'Checking the main pool…' : 'Main-pool pressure is unavailable.'}</Text>}
             </View>
-            <ExitCapacity key={asset.balance} asset={asset} onReview={onSell} />
+            <ExitCapacity key={asset.balance} asset={asset} onReview={onStables} />
             {mint !== solMint && <GraveyardLookalikes mint={mint} />}
-            <View style={styles.row}>
-              <Pressable accessibilityRole="button" onPress={onBuy} style={[styles.button, styles.action]}><Text style={styles.subhead}>Buy</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={() => onSell()} style={[styles.button, styles.action, styles.primary]}><Text style={styles.primaryText}>Sell</Text></Pressable>
-            </View>
             {mint !== solMint && <Pressable accessibilityRole="button" onPress={onPlan} style={styles.button}>
               <Text style={styles.subhead}>Set an exit plan</Text>
             </Pressable>}

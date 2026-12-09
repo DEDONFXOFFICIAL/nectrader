@@ -18,6 +18,7 @@ import { getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, va
 import { useDecisionReplay } from '../src/decision-replay';
 import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
+import type { HoldingAction } from '../src/holding-destinations';
 import { Intro, Mark } from '../src/intro';
 import { PositionBrief } from '../src/position';
 import { ResearchPanel } from '../src/research-panels';
@@ -59,7 +60,7 @@ export default function PortfolioScreen() {
   const [holds, setHolds] = useState<{ owner: string; rows?: Asset[]; partial?: boolean; error?: string }>();
   const [section, setSection] = useState<(typeof sections)[number]>('Wallet');
   const [transfer, setTransfer] = useState<TransferMode>();
-  const [trade, setTrade] = useState<{ asset: Asset; side: Side; presetAmount?: string; decisionId?: string; exitPlan?: boolean }>();
+  const [trade, setTrade] = useState<{ asset: Asset; side: Side; holdingAction?: HoldingAction; presetAmount?: string; decisionId?: string; exitPlan?: boolean }>();
   const [position, setPosition] = useState<Asset>();
   const [planMint, setPlanMint] = useState<string>();
   const finish = useCallback(() => setIntro(false), []);
@@ -138,7 +139,7 @@ export default function PortfolioScreen() {
           </View>
         </ScrollView>
       ) : (
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dashboard}>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dashboard}>
           <View style={styles.shell}>
             <View style={styles.header}>
               <View style={styles.brand} accessible accessibilityLabel="NecTrader"><Mark size={34} /><Text style={styles.headerMark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
@@ -219,14 +220,14 @@ export default function PortfolioScreen() {
       )}
       {owner && position && (
         <PositionBrief key={position.mint} asset={position} owner={owner} onClose={() => setPosition(undefined)}
-          onBuy={() => { setTrade({ asset: position, side: 'buy' }); setPosition(undefined); }}
-          onSell={amount => { setTrade({ asset: position, side: 'sell', presetAmount: amount }); setPosition(undefined); }}
+          onStables={amount => { setTrade({ asset: position, side: 'sell', holdingAction: 'stables', presetAmount: amount }); setPosition(undefined); }}
+          onMigrate={() => { setTrade({ asset: position, side: 'sell', holdingAction: 'migrate' }); setPosition(undefined); }}
           onResearch={() => { setSection('Research'); setPosition(undefined); }}
           onPlan={() => { setPlanMint(position.mint); setSection('Exit plans'); setPosition(undefined); }} />
       )}
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
-          owner={owner} initialSide={trade.side} presetAmount={trade.presetAmount}
+          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount}
           onClose={() => setTrade(undefined)} onSettled={receipt => {
             const amount = trade.presetAmount;
             if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {

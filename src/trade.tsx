@@ -1,9 +1,11 @@
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { executeQuote, findToken, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
+import { HoldingDestinations, type HoldingAction } from './holding-destinations';
+import { KeyboardFrame } from './keyboard-frame';
 import { signWalletSwap } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -25,8 +27,8 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
   );
 }
 
-export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose, onSettled }: {
-  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; presetAmount?: string; onClose: () => void;
+export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, onClose, onSettled }: {
+  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string; onClose: () => void;
   onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
 }) {
   const [side, setSide] = useState(initialSide);
@@ -34,6 +36,7 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
   const [destinations, setDestinations] = useState(() => unique([asset, solAsset, usdcAsset, ...assets]));
   const [destinationMint, setDestinationMint] = useState('');
   const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
+  const [picked, setPicked] = useState<Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>>();
   const [amount, setAmount] = useState(presetAmount ?? '');
   const [quote, setQuote] = useState<Quote>();
   const [notice, setNotice] = useState('');
@@ -41,17 +44,19 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
   const [finished, setFinished] = useState<{ signature?: string }>();
   const pending = useRef(false);
   const request = useRef<AbortController | null>(null);
-  const plannedQuote = useRef(Boolean(presetAmount));
+  const plannedQuote = useRef(Boolean(presetAmount && !holdingAction));
   const buyTarget = asset.mint === solMint ? usdcMint : asset.mint;
   const preferredPay = selection.pay ?? (side === 'buy' ? solMint : asset.mint);
   const preferredReceive = selection.receive ?? (side === 'buy' ? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
-  const paying = wallets.find(item => item.mint === preferredPay && item.mint !== preferredReceive) ??
+  const paying = holdingAction ? asset : wallets.find(item => item.mint === preferredPay && item.mint !== preferredReceive) ??
     wallets.find(item => item.mint !== preferredReceive) ?? wallets[0];
-  const receiving = destinations.find(item => item.mint === preferredReceive && item.mint !== paying.mint) ??
+  const genericReceive = destinations.find(item => item.mint === preferredReceive && item.mint !== paying.mint) ??
     destinations.find(item => item.mint !== paying.mint)!;
+  const receiving = holdingAction ? picked : genericReceive;
   const normalized = amount.startsWith('.') ? '0' + amount : amount;
   const amountValid = /^\d{1,20}(\.\d{1,9})?$/.test(normalized) && Number(normalized) > 0;
   const hasFunds = amountValid && withinBalance(normalized, paying.balance);
+  const canReview = hasFunds && Boolean(receiving);
   const locked = Boolean(busy || finished);
 
   useEffect(() => () => request.current?.abort(), []);
@@ -71,7 +76,7 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
 
   function selectPay(mint: string) {
     clearQuote();
-    setSelection({ pay: mint, receive: receiving.mint === mint ? destinations.find(item => item.mint !== mint)?.mint : receiving.mint });
+    setSelection({ pay: mint, receive: genericReceive.mint === mint ? destinations.find(item => item.mint !== mint)?.mint : genericReceive.mint });
   }
 
   function selectReceive(mint: string) {
@@ -107,7 +112,7 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
   }
 
   async function review() {
-    if (!hasFunds || pending.current || finished) return;
+    if (!hasFunds || !receiving || pending.current || finished) return;
     const controller = new AbortController();
     request.current = controller;
     pending.current = true;
@@ -170,16 +175,17 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
 
   return (
     <Modal transparent animationType="fade" onRequestClose={close} visible>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
+      <KeyboardFrame style={styles.overlay}>
         <SafeAreaView edges={['bottom']} style={styles.sheet}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.sheetContent}>
             <View style={styles.heading}>
-              <Text accessibilityRole="header" style={styles.title}>{side === 'buy' ? 'Buy tokens' : 'Sell tokens'}</Text>
+              <Text accessibilityRole="header" style={styles.title}>{holdingAction === 'stables' ? 'Sell to stables'
+                : holdingAction === 'migrate' ? 'Migrate ' + asset.symbol : side === 'buy' ? 'Buy tokens' : 'Sell tokens'}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close trade" disabled={Boolean(busy)} onPress={close} style={styles.iconButton}>
                 <X size={19} color={colors.text} />
               </Pressable>
             </View>
-            <View style={styles.toggle}>
+            {!holdingAction && <View style={styles.toggle}>
               {(['buy', 'sell'] as const).map(value => (
                 <Pressable key={value} accessibilityRole="button" disabled={locked} accessibilityState={{ selected: side === value, disabled: locked }}
                   onPress={() => { setSide(value); setSelection({}); setAmount(''); clearQuote(); }}
@@ -187,19 +193,22 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
                   <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Buy' : 'Sell'}</Text>
                 </Pressable>
               ))}
-            </View>
+            </View>}
+            {holdingAction && <HoldingDestinations mode={holdingAction} asset={asset} selected={picked} disabled={locked}
+              onSelect={token => { clearQuote(); setPicked(token); Keyboard.dismiss(); }} />}
             <View style={styles.field}>
-              <Text style={styles.note}>You pay</Text>
-              <Tokens label="Pay with" options={wallets} selected={paying.mint} disabled={locked} onSelect={selectPay} />
+              <Text style={styles.note}>{holdingAction ? 'You pay with ' + paying.symbol : 'You pay'}</Text>
+              {!holdingAction && <Tokens label="Pay with" options={wallets} selected={paying.mint} disabled={locked} onSelect={selectPay} />}
               <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal" editable={!locked}
                 placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={30} style={styles.amount}
                 onChangeText={value => { setAmount(value); clearQuote(); }} />
               <Text style={styles.note}>{units(paying.balance)} {paying.symbol} available</Text>
             </View>
-            <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>
-            <View style={styles.field}>
+            {!holdingAction && <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>}
+            {(!holdingAction || (quote && receiving)) && <View style={styles.field}>
               <Text style={styles.note}>You receive</Text>
-              <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={receiving.mint}
+              {!holdingAction && <>
+              <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={genericReceive.mint}
                 disabled={locked} onSelect={selectReceive} />
               <TextInput accessibilityLabel="Receive token mint" autoCapitalize="none" autoCorrect={false} editable={!locked}
                 placeholder="Paste another token mint" placeholderTextColor={colors.muted} value={destinationMint} maxLength={44}
@@ -208,7 +217,8 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
                 disabled={locked || !validAddress(destinationMint.trim())} onPress={() => void addDestination()}>
                 <Text style={styles.buttonText}>{busy === 'token' ? 'Checking mint…' : 'Use this token'}</Text>
               </Pressable>}
-              {quote && <>
+              </>}
+              {quote && receiving && <>
                 <Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
                 <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.</Text>
                 {side === 'sell' && <>
@@ -221,11 +231,12 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
                 </>}
                 <Text style={styles.note}>Quote by Jupiter. Review the fees in your wallet before approving.</Text>
               </>}
-            </View>
+            </View>}
             {amountValid && !hasFunds && !finished && <Text style={styles.note}>Your balance does not cover this amount.</Text>}
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.note}>{notice}</Text> : null}
-            {!finished && <Pressable accessibilityRole="button" disabled={locked || !hasFunds} accessibilityState={{ disabled: locked || !hasFunds }}
-              onPress={() => void (quote ? approve() : review())} style={[styles.primary, (locked || !hasFunds) && styles.disabled]}>
+            {!finished && <Pressable accessibilityRole="button" disabled={locked || !canReview} accessibilityState={{ disabled: locked || !canReview }}
+              onPress={() => { Keyboard.dismiss(); void (quote ? approve() : review()); }}
+              style={[styles.primary, (locked || !canReview) && styles.disabled]}>
               <Text style={styles.primaryText}>{busy === 'quote' ? 'Getting quote…' : busy === 'wallet' ? 'Waiting for wallet…' :
                 busy === 'submit' ? 'Submitting swap…' : quote ? 'Approve in wallet' : 'Get live quote'}</Text>
             </Pressable>}
@@ -235,7 +246,7 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
             }}><Text style={styles.primaryText}>View transaction</Text></Pressable>}
           </ScrollView>
         </SafeAreaView>
-      </KeyboardAvoidingView>
+      </KeyboardFrame>
     </Modal>
   );
 }
