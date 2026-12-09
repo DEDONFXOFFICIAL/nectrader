@@ -15,16 +15,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, withinBalance, type Asset, type Side } from '../src/data';
+import { useDecisionReplay } from '../src/decision-replay';
 import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
 import { Intro, Mark } from '../src/intro';
 import { PositionBrief } from '../src/position';
+import { ResearchPanel } from '../src/research-panels';
 import { connectWallet, disconnectWallet, restoreWallet } from '../src/seeker';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
 
-const sections = ['Wallet', 'Exit plans'] as const;
+const sections = ['Wallet', 'Research', 'Exit plans'] as const;
 
 function TokenMark({ asset }: { asset: Asset }) {
   const image = tokenIcon(asset.mint, asset.logo);
@@ -57,7 +59,7 @@ export default function PortfolioScreen() {
   const [holds, setHolds] = useState<{ owner: string; rows?: Asset[]; partial?: boolean; error?: string }>();
   const [section, setSection] = useState<(typeof sections)[number]>('Wallet');
   const [transfer, setTransfer] = useState<TransferMode>();
-  const [trade, setTrade] = useState<{ asset: Asset; side: Side; presetAmount?: string }>();
+  const [trade, setTrade] = useState<{ asset: Asset; side: Side; presetAmount?: string; decisionId?: string; exitPlan?: boolean }>();
   const [position, setPosition] = useState<Asset>();
   const [planMint, setPlanMint] = useState<string>();
   const finish = useCallback(() => setIntro(false), []);
@@ -65,6 +67,8 @@ export default function PortfolioScreen() {
   const assets = holdings?.rows ?? [];
   const sol = assets.find(asset => asset.mint === solMint);
   const exitPlans = useExitPlans(owner);
+  const replay = useDecisionReplay(owner, assets, !intro);
+  const alertCount = replay.decisions.filter(item => item.status === 'new').length;
 
   useEffect(() => {
     let active = true;
@@ -153,7 +157,9 @@ export default function PortfolioScreen() {
               {sections.map(item => (
                 <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
                   style={[styles.tab, section === item && styles.activeTab]} onPress={() => setSection(item)}>
-                  <Text style={[styles.buttonText, section === item && styles.accent]}>{item}</Text>
+                  <Text style={[styles.buttonText, section === item && styles.accent]}>
+                    {item === 'Research' && alertCount ? item + ' · ' + alertCount : item}
+                  </Text>
                 </Pressable>
               ))}
             </View>
@@ -199,10 +205,13 @@ export default function PortfolioScreen() {
                 {(!assets.length || holdings?.partial || holdings?.error) && <Text style={styles.assetState}>{holdings?.error ?? (holdings?.partial ? 'Some token balances are unavailable.' :
                   holdings?.rows ? 'This wallet holds no tokens.' : 'Loading balances…')}</Text>}
               </View>
-            </> : (
+            </> : section === 'Research' ? (
+              <ResearchPanel holdings={assets} replay={replay} onReview={(item, asset, amount) =>
+                setTrade({ asset, side: 'sell', presetAmount: amount, decisionId: item.id })} />
+            ) : (
               <ExitPlanPanel key={planMint} assets={assets} selected={planMint} {...exitPlans}
                 onSave={exitPlans.save} onRemove={exitPlans.remove}
-                onReview={(asset, amount) => setTrade({ asset, side: 'sell', presetAmount: amount })} />
+                onReview={(asset, amount) => setTrade({ asset, side: 'sell', presetAmount: amount, exitPlan: true })} />
             )}
             {notice ? <Text style={styles.muted}>{notice}</Text> : null}
           </View>
@@ -211,7 +220,8 @@ export default function PortfolioScreen() {
       {owner && position && (
         <PositionBrief key={position.mint} asset={position} owner={owner} onClose={() => setPosition(undefined)}
           onBuy={() => { setTrade({ asset: position, side: 'buy' }); setPosition(undefined); }}
-          onSell={() => { setTrade({ asset: position, side: 'sell' }); setPosition(undefined); }}
+          onSell={amount => { setTrade({ asset: position, side: 'sell', presetAmount: amount }); setPosition(undefined); }}
+          onResearch={() => { setSection('Research'); setPosition(undefined); }}
           onPlan={() => { setPlanMint(position.mint); setSection('Exit plans'); setPosition(undefined); }} />
       )}
       {owner && trade && (
@@ -219,7 +229,10 @@ export default function PortfolioScreen() {
           owner={owner} initialSide={trade.side} presetAmount={trade.presetAmount}
           onClose={() => setTrade(undefined)} onSettled={receipt => {
             const amount = trade.presetAmount;
-            if (receipt && amount && receipt.mint === trade.asset.mint
+            if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {
+              replay.record(trade.decisionId, receipt.mint, receipt.signature, receipt.amount, receipt.fill);
+            }
+            if (receipt?.side === 'sell' && trade.exitPlan && amount && receipt.mint === trade.asset.mint
               && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
               exitPlans.recordExecution(receipt.mint, receipt.signature);
             }

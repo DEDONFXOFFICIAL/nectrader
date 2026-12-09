@@ -60,7 +60,7 @@ class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 12000) {
+export async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   init.signal?.addEventListener('abort', cancel, { once: true });
@@ -120,15 +120,18 @@ export async function getQuote(source: string, destination: string, amount: stri
   return quote;
 }
 
+export type Fill = { mint: string; amount: string };
 export async function executeQuote(transaction: string, order: string) {
   try {
-    const result = await request<{ signature?: string; failed?: boolean }>('/api/swap', {
+    const result = await request<{ signature?: string; failed?: boolean; fill?: Fill }>('/api/swap', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'execute', transaction, order }),
     }, 40000);
     const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
     if (result?.failed === true) return { status: 'failed' as const, signature };
-    if (signature) return { status: 'complete' as const, signature };
+    const fill = result?.fill && typeof result.fill.mint === 'string' && validAddress(result.fill.mint)
+      && typeof result.fill.amount === 'string' && decimal.test(result.fill.amount) ? result.fill : undefined;
+    if (signature) return { status: 'complete' as const, signature, fill };
   } catch (error) {
     if (error instanceof ApiError && error.status < 500 && error.status !== 429)
       return { status: 'rejected' as const, message: error.message };

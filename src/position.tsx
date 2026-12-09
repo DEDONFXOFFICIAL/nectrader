@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getPosition, getPressure, solMint, units, type Asset, type Position, type Pressure } from './data';
+import { ExitCapacity, GraveyardLookalikes, ResearchAttribution } from './research-panels';
 import { body, colors, display, strong } from './theme';
 
 const time = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const percent = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan }: {
-  asset: Asset; owner: string; onClose: () => void; onBuy: () => void; onSell: () => void; onPlan: () => void;
+export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan, onResearch }: {
+  asset: Asset; owner: string; onClose: () => void; onBuy: () => void; onSell: (amount?: string) => void;
+  onPlan: () => void; onResearch: () => void;
 }) {
   const [position, setPosition] = useState<Position | null>();
   const [pressure, setPressure] = useState<Pressure | null>();
@@ -66,17 +68,19 @@ export function PositionBrief({ asset, owner, onClose, onBuy, onSell, onPlan }: 
                 <Text style={styles.copy}>{pressure.sampleSize} reported swaps in {pressure.poolName} over the last hour.</Text>
               </> : <Text style={styles.copy}>{pressure === undefined && mint !== solMint ? 'Checking the main pool…' : 'Main-pool pressure is unavailable.'}</Text>}
             </View>
-            <View style={styles.block}>
-              <Text accessibilityRole="header" style={styles.subhead}>Graveyard look-alikes</Text>
-              <Text style={styles.copy}>Comparison needs historic holder and Flow Pressure readings for the same stage of each token.</Text>
-            </View>
+            <ExitCapacity key={asset.balance} asset={asset} onReview={onSell} />
+            {mint !== solMint && <GraveyardLookalikes mint={mint} />}
             <View style={styles.row}>
               <Pressable accessibilityRole="button" onPress={onBuy} style={[styles.button, styles.action]}><Text style={styles.subhead}>Buy</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={onSell} style={[styles.button, styles.action, styles.primary]}><Text style={styles.primaryText}>Sell</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => onSell()} style={[styles.button, styles.action, styles.primary]}><Text style={styles.primaryText}>Sell</Text></Pressable>
             </View>
             {mint !== solMint && <Pressable accessibilityRole="button" onPress={onPlan} style={styles.button}>
               <Text style={styles.subhead}>Set an exit plan</Text>
             </Pressable>}
+            <Pressable accessibilityRole="button" onPress={onResearch} style={styles.button}>
+              <Text style={styles.subhead}>Open wallet research</Text>
+            </Pressable>
+            <ResearchAttribution />
           </ScrollView>
         </SafeAreaView>
       </View>

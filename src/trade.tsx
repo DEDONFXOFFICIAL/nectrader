@@ -3,7 +3,7 @@ import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { executeQuote, findToken, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Quote, type Side } from './data';
+import { executeQuote, findToken, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { signWalletSwap } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -27,7 +27,7 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
 
 export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose, onSettled }: {
   asset: Asset; assets: Asset[]; owner: string; initialSide: Side; presetAmount?: string; onClose: () => void;
-  onSettled: (receipt?: { signature: string; mint: string; amount: string }) => void;
+  onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
 }) {
   const [side, setSide] = useState(initialSide);
   const [wallets] = useState(() => assets.length ? assets : [solAsset]);
@@ -141,7 +141,7 @@ export function Trade({ asset, assets, owner, initialSide, presetAmount, onClose
         case 'complete':
           setFinished({ signature: result.signature });
           setNotice('Jupiter completed the swap. Your balances are refreshing.');
-          onSettled({ signature: result.signature, mint: paying.mint, amount: normalized });
+          onSettled({ signature: result.signature, mint: paying.mint, amount: normalized, side, fill: result.fill });
           break;
         case 'failed':
           setFinished({ signature: result.signature });
