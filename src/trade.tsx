@@ -1,15 +1,22 @@
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { executeQuote, findToken, getQuote, solAsset, solMint, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
+import { executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
 import { signWalletSwap } from './seeker';
 import { body, colors, display, strong } from './theme';
 
 const unique = (assets: Asset[]) => assets.filter((asset, index) => assets.findIndex(item => item.mint === asset.mint) === index);
+
+/** The token's official logo, as CoinGecko lists it. */
+function Logo({ token, size = 22 }: { token: Pick<Asset, 'mint' | 'logo'>; size?: number }) {
+  const image = tokenIcon(token.mint, token.logo);
+  return image ? <Image accessible={false} source={image} style={{ width: size, height: size, borderRadius: size / 2 }} />
+    : <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.raised }} />;
+}
 
 function Tokens({ label, options, selected, disabled, onSelect }: {
   label: string; options: Asset[]; selected: string; disabled: boolean; onSelect: (mint: string) => void;
@@ -19,22 +26,24 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
       {options.map(item => (
         <Pressable key={item.mint} accessibilityRole="button" accessibilityLabel={`${label} ${item.symbol}`}
           accessibilityState={{ selected: item.mint === selected, disabled }} disabled={disabled}
-          onPress={() => onSelect(item.mint)} style={[styles.choice, item.mint === selected && styles.selected]}>
-          <Text style={[styles.buttonText, item.mint === selected && styles.selectedText]}>{item.symbol}</Text>
+          onPress={() => onSelect(item.mint)} style={[styles.choice, styles.token, item.mint === selected && styles.selected]}>
+          <Logo token={item} />
+          <View><Text style={[styles.buttonText, item.mint === selected && styles.selectedText]}>{item.symbol}</Text>
+            <Text numberOfLines={1} style={styles.tokenName}>{item.name}</Text></View>
         </Pressable>
       ))}
     </ScrollView>
   );
 }
 
-export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, onClose, onSettled }: {
+export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, payWith, onClose, onSettled }: {
   asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string;
-  destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; onClose: () => void;
+  destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; payWith?: string; onClose: () => void;
   onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
 }) {
   const [side, setSide] = useState(initialSide);
   const [wallets] = useState(() => assets.length ? assets : [solAsset]);
-  const [destinations, setDestinations] = useState(() => unique([asset, solAsset, usdcAsset, ...assets]));
+  const [destinations, setDestinations] = useState(() => unique([...(destination && !holdingAction ? [{ ...destination, balance: '0' }] : []), asset, solAsset, usdcAsset, ...assets]));
   const [destinationMint, setDestinationMint] = useState('');
   const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
   const [picked, setPicked] = useState<Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'> | undefined>(destination);
@@ -47,8 +56,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   const request = useRef<AbortController | null>(null);
   const plannedQuote = useRef(Boolean(presetAmount && !holdingAction));
   const buyTarget = asset.mint === solMint ? usdcMint : asset.mint;
-  const preferredPay = selection.pay ?? (side === 'buy' ? solMint : asset.mint);
-  const preferredReceive = selection.receive ?? (side === 'buy' ? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
+  const preferredPay = selection.pay ?? (side === 'buy' ? payWith ?? solMint : asset.mint);
+  const preferredReceive = selection.receive ?? (side === 'buy' ? (holdingAction ? undefined : destination?.mint) ?? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
   const paying = holdingAction ? asset : wallets.find(item => item.mint === preferredPay && item.mint !== preferredReceive) ??
     wallets.find(item => item.mint !== preferredReceive) ?? wallets[0];
   const genericReceive = destinations.find(item => item.mint === preferredReceive && item.mint !== paying.mint) ??
@@ -180,8 +189,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
         <SafeAreaView edges={['bottom']} style={styles.sheet}>
           <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.sheetContent}>
             <View style={styles.heading}>
-              <Text accessibilityRole="header" style={styles.title}>{holdingAction === 'stables' ? 'Sell to stables'
-                : holdingAction === 'migrate' ? 'Migrate ' + asset.symbol : side === 'buy' ? 'Buy tokens' : 'Sell tokens'}</Text>
+              <Text accessibilityRole="header" style={styles.title}>{holdingAction === 'stables' ? 'Exit to stables'
+                : holdingAction === 'migrate' ? 'Migrate ' + asset.symbol : side === 'buy' ? 'Migrate into ' + (receiving?.symbol ?? 'a token') : 'Exit ' + paying.symbol}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close trade" disabled={Boolean(busy)} onPress={close} style={styles.iconButton}>
                 <X size={19} color={colors.text} />
               </Pressable>
@@ -191,14 +200,14 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
                 <Pressable key={value} accessibilityRole="button" disabled={locked} accessibilityState={{ selected: side === value, disabled: locked }}
                   onPress={() => { setSide(value); setSelection({}); setAmount(''); clearQuote(); }}
                   style={[styles.option, side === value && styles.selected]}>
-                  <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Buy' : 'Sell'}</Text>
+                  <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Migrate' : 'Exit'}</Text>
                 </Pressable>
               ))}
             </View>}
             {holdingAction && <HoldingDestinations mode={holdingAction} asset={asset} selected={picked} disabled={locked}
               onSelect={token => { clearQuote(); setPicked(token); Keyboard.dismiss(); }} />}
             <View style={styles.field}>
-              <Text style={styles.note}>{holdingAction ? 'You pay with ' + paying.symbol : 'You pay'}</Text>
+              <Text style={styles.note}>{holdingAction ? 'You pay with ' + paying.symbol : side === 'buy' ? 'Migrate with' : 'Exit from'}</Text>
               {!holdingAction && <Tokens label="Pay with" options={wallets} selected={paying.mint} disabled={locked} onSelect={selectPay} />}
               <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal" editable={!locked}
                 placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={30} style={styles.amount}
@@ -207,7 +216,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
             </View>
             {!holdingAction && <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>}
             {(!holdingAction || (quote && receiving)) && <View style={styles.field}>
-              <Text style={styles.note}>You receive</Text>
+              <Text style={styles.note}>{side === 'buy' && !holdingAction ? 'Migrate into' : 'You receive'}</Text>
               {!holdingAction && <>
               <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={genericReceive.mint}
                 disabled={locked} onSelect={selectReceive} />
@@ -220,7 +229,9 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
               </Pressable>}
               </>}
               {quote && receiving && <>
-                <Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
+                <View style={styles.token}><Logo token={receiving} size={30} />
+                  <View><Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
+                    <Text style={styles.tokenName}>{receiving.name}</Text></View></View>
                 <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.</Text>
                 {side === 'sell' && <>
                   <Text style={styles.note}>{quote.priceImpactPercent === undefined
@@ -267,6 +278,8 @@ const styles = StyleSheet.create({
   selectedText: { color: colors.primary },
   field: { borderColor: colors.line, borderWidth: 1, padding: 10, gap: 5, borderRadius: 10, backgroundColor: colors.bg },
   choices: { gap: 6 },
+  token: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  tokenName: { color: colors.muted, fontFamily: body, fontSize: 11, maxWidth: 120 },
   choice: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 7, borderColor: colors.line, borderWidth: 1 },
   amount: { minHeight: 42, color: colors.text, fontFamily: display, fontSize: 23, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
   arrow: { alignItems: 'center' },

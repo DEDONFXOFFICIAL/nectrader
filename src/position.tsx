@@ -53,7 +53,7 @@ export function PositionBrief({ asset, owner, onClose, onStables, onMigrate, onP
             </View>
             <View style={styles.row}>
               <Pressable accessibilityRole="button" onPress={() => onStables()} style={[styles.button, styles.action]}>
-                <Text style={styles.subhead}>Sell to stables</Text>
+                <Text style={styles.subhead}>Exit to stables</Text>
               </Pressable>
               <Pressable accessibilityRole="button" onPress={onMigrate} style={[styles.button, styles.action, styles.primary]}>
                 <Text style={styles.primaryText}>Where sellers go</Text>

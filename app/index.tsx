@@ -66,7 +66,7 @@ export default function PortfolioScreen() {
   const [migrateMint, setMigrateMint] = useState<string>();
   const [transfer, setTransfer] = useState<TransferMode>();
   const [trade, setTrade] = useState<{ asset: Asset; side: Side; holdingAction?: HoldingAction; presetAmount?: string; decisionId?: string;
-    exitPlan?: boolean; destination?: PickerToken }>();
+    exitPlan?: boolean; destination?: PickerToken; payWith?: string }>();
   const [position, setPosition] = useState<Asset>();
   const [planMint, setPlanMint] = useState<string>();
   const finish = useCallback(() => setIntro(false), []);
@@ -86,10 +86,10 @@ export default function PortfolioScreen() {
   }
 
   // Held token: swap it straight into the destination. Not held: buy the destination with SOL.
+  // Migrate into the chosen destination, paying with the token being read if held, otherwise SOL; any holding can be picked instead.
   function quoteMigration(source: PickerToken, destination: PickerToken) {
-    const held = assets.find(asset => asset.mint === source.mint && Number(asset.balance) > 0);
-    if (held) setTrade({ asset: held, side: 'sell', holdingAction: 'migrate', destination });
-    else setTrade({ asset: { ...destination, balance: '0' }, side: 'buy' });
+    const held = assets.some(asset => asset.mint === source.mint && Number(asset.balance) > 0);
+    setTrade({ asset: { ...destination, balance: '0' }, side: 'buy', destination, payWith: held ? source.mint : undefined });
   }
 
   useEffect(() => {
@@ -218,11 +218,11 @@ export default function PortfolioScreen() {
                 <Text style={styles.muted}>{shortAddress(owner)}</Text>
                 <Text style={styles.mini}>Connected through Solana Mobile Wallet Adapter. Your wallet signs every swap and transfer on this device; NecTrader never holds your keys.</Text>
                 <View style={styles.actions}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Buy tokens" style={[styles.action, styles.primary]} onPress={() => setTrade({ asset: solAsset, side: 'buy' })}>
-                    <ArrowDownLeft size={17} color={colors.bg} /><Text style={[styles.actionText, styles.primaryText]}>Buy</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Migrate into a token" style={[styles.action, styles.primary]} onPress={() => setTrade({ asset: solAsset, side: 'buy' })}>
+                    <ArrowDownLeft size={17} color={colors.bg} /><Text style={[styles.actionText, styles.primaryText]}>Migrate</Text>
                   </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Sell tokens" style={styles.action} onPress={() => setTrade({ asset: sol ?? assets[0] ?? solAsset, side: 'sell' })}>
-                    <ArrowUpRight size={17} color={colors.text} /><Text style={styles.actionText}>Sell</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Exit a token" style={styles.action} onPress={() => setTrade({ asset: sol ?? assets[0] ?? solAsset, side: 'sell' })}>
+                    <ArrowUpRight size={17} color={colors.text} /><Text style={styles.actionText}>Exit</Text>
                   </Pressable>
                   <Pressable accessibilityRole="button" style={styles.action} onPress={() => setTransfer('receive')}>
                     <ArrowDownToLine size={17} color={colors.text} /><Text style={styles.actionText}>Receive</Text>
@@ -272,7 +272,7 @@ export default function PortfolioScreen() {
       )}
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
-          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} destination={trade.destination}
+          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} destination={trade.destination} payWith={trade.payWith}
           onClose={() => setTrade(undefined)} onSettled={receipt => {
             const amount = trade.presetAmount;
             if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Image, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { findToken, request, solMint, tokenIcon, usdcMint, validAddress, type Asset } from './data';
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { findToken, request, solAsset, solMint, tokenIcon, usdcAsset, usdcMint, validAddress, type Asset } from './data';
 import { body, colors, display, strong } from './theme';
 
 export type PickerToken = Pick<Asset, 'mint' | 'symbol' | 'name' | 'logo'>;
@@ -15,7 +15,20 @@ export type MigrationReport = {
   reviewed: number; sellers: number; purchases: number; reason?: string; rows: Destination[];
 };
 
-// Tokens anyone can trace without a wallet.
+type RadarPool = { token?: { address?: string; id: string; symbol: string; name: string; kind?: string; logo?: string } };
+
+/** Solana tokens trending right now on CoinGecko (NecFlow's Migration Radar), so Migrate opens on what traders are moving into. */
+function getTrending(signal: AbortSignal) {
+  return request<RadarPool[]>('/api/market?op=radar', { signal }, 15_000).then(pools => pools
+    .map(pool => pool.token)
+    .filter((item): item is NonNullable<RadarPool['token']> => Boolean(item) && item!.kind === 'tokens')
+    .map(item => ({ mint: item.address ?? item.id, symbol: item.symbol, name: item.name, logo: item.logo }))
+    .filter(item => validAddress(item.mint) && item.mint !== solMint && item.mint !== usdcMint)
+    .filter((item, index, all) => all.findIndex(other => other.mint === item.mint) === index)
+    .slice(0, 6));
+}
+
+// Shown only when the trending list cannot load.
 const starters: PickerToken[] = [
   { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: 'Bonk' },
   { mint: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', symbol: 'WIF', name: 'dogwifhat' },
@@ -46,14 +59,41 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
   holdings: Asset[]; mint?: string; onMint: (mint: string) => void; connected: boolean;
   onConnect: () => void; onQuote: (source: PickerToken, destination: PickerToken) => void;
 }) {
-  const options = [...holdings.filter(asset => asset.mint !== solMint && asset.mint !== usdcMint), ...starters]
+  // null while the trending list loads, so the first trace starts on the top trending token rather than a fixed one.
+  const [trending, setTrending] = useState<PickerToken[] | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getTrending(controller.signal).then(rows => setTrending(rows)).catch(() => {
+      if (!controller.signal.aborted) setTrending([]);
+    });
+    return () => controller.abort();
+  }, []);
+  const live = Boolean(trending?.length);
+  const options = [...(live ? trending! : []), ...holdings.filter(asset => asset.mint !== solMint && asset.mint !== usdcMint),
+    ...(live || trending === null ? [] : starters)]
     .filter((token, index, all) => all.findIndex(other => other.mint === token.mint) === index).slice(0, 8);
   const [pasted, setPasted] = useState('');
   const [token, setToken] = useState<PickerToken>();
   const [report, setReport] = useState<MigrationReport>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const active = mint ?? options[0]?.mint;
+  const active = mint ?? (trending === null ? undefined : options[0]?.mint);
+  const [choosing, setChoosing] = useState(false);
+  // A destination picked before the wallet connected; the swap opens once the wallet is in.
+  const [pending, setPending] = useState<PickerToken>();
+  const source = (): PickerToken => ({ mint: active!, symbol: token?.symbol ?? 'this token', name: token?.name ?? token?.symbol ?? 'this token', logo: token?.logo });
+  function migrateInto(destination: PickerToken) {
+    setChoosing(false);
+    if (connected) onQuote(source(), destination);
+    else { setPending(destination); onConnect(); }
+  }
+  useEffect(() => {
+    if (!connected || !pending || !active) return;
+    onQuote(source(), pending);
+    setPending(undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, pending]);
+  useEffect(() => setPending(undefined), [active]);
 
   useEffect(() => {
     if (!active) return;
@@ -79,13 +119,14 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
   const top = report?.rows[0];
   const names = report?.rows.slice(0, 3).map(row => row.symbol) ?? [];
   const waiting = report?.followed != null && report.bought != null ? Math.max(0, report.followed - report.bought) : 0;
-  const window = report?.sampleDays && report.sampleDays < 30 ? `since launch ${report.sampleDays} days ago` : 'over the last 30 days';
+  const window = report?.sampleDays && report.sampleDays < 30 ? `since launch ${report.sampleDays} ${report.sampleDays === 1 ? 'day' : 'days'} ago` : 'over the last 30 days';
 
   return <View style={styles.stack}>
     <View style={styles.hero}>
       <Text accessibilityRole="header" style={styles.title}>Follow the sellers</Text>
       <Text style={styles.copy}>See where sellers of a token moved their money next, then follow them with one live Jupiter quote.</Text>
     </View>
+    <Text style={styles.label}>{trending === null ? 'Finding what is trending on Solana…' : live ? 'Trending on Solana now' : 'Popular tokens'}</Text>
     <View style={styles.chips}>
       {options.map(option => <Pressable key={option.mint} accessibilityRole="button" accessibilityState={{ selected: option.mint === active }}
         onPress={() => onMint(option.mint)} style={[styles.chip, option.mint === active && styles.chipOn]}>
@@ -118,8 +159,8 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
         {report.payouts.filter(row => row.share >= 0.01).map(row => <View key={row.mint ?? row.label} style={styles.row}><Icon token={row} size={18} />
           <Text style={styles.copy}>{row.label} {percent.format(row.share)}</Text></View>)}
       </View>}
-      {top && <Pressable accessibilityRole="button" onPress={() => connected ? onQuote({ mint: active!, symbol, name: token?.name ?? symbol, logo: token?.logo }, top) : onConnect()}
-        style={styles.primary}><Text style={styles.primaryText}>{connected ? `Migrate into ${top.symbol} · ${percent.format(top.share)} of next buys` : 'Connect wallet to migrate'}</Text></Pressable>}
+      <Pressable accessibilityRole="button" accessibilityHint="Choose where to migrate, from where this community went" onPress={() => setChoosing(true)}
+        style={styles.primary}><Text style={styles.primaryText}>Migrate</Text></Pressable>
     </View>}
 
     {report?.rows.map(row => <View key={row.mint} style={styles.destination}>
@@ -128,8 +169,8 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
       <View accessible={false} style={styles.track}><View style={[styles.bar, { width: `${row.share * 100}%` }]} /></View>
       <Text style={styles.copy}>{row.count} {row.count === 1 ? 'seller' : 'sellers'}{row.typicalDays != null ? `, typically ${days(row.typicalDays)}` : ''}.
         {row.paths[0] ? ` Paid with ${row.paths[0].paidWith.label}${row.paths[0].payout ? ` after receiving ${row.paths[0].payout.label}` : ''}.` : ''}</Text>
-      <Pressable accessibilityRole="button" onPress={() => connected ? onQuote({ mint: active!, symbol, name: token?.name ?? symbol, logo: token?.logo }, row) : onConnect()}
-        style={styles.small}><Text style={styles.label}>{connected ? `Get a Jupiter quote for ${row.symbol}` : 'Connect wallet to quote'}</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => migrateInto(row)} style={[styles.small, styles.row]}>
+        <Icon token={row} size={18} /><Text style={styles.label}>Migrate into {row.symbol}</Text></Pressable>
     </View>)}
 
     {report && <View style={styles.risk}>
@@ -137,6 +178,30 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
       <Text style={styles.copy}>Sampled evidence, not a recommendation. Based on the largest trades of {report.reviewed} of {report.sellers} sellers {window}; one address can be a bot or a router. Shares count sellers' next buys, not dollars.</Text>
       <Text style={styles.copy}>Quotes come live from Jupiter and can change before you sign. Check price impact and the minimum you receive.</Text>
     </View>}
+    {choosing && report && <Modal transparent animationType="fade" visible onRequestClose={() => setChoosing(false)}>
+      <Pressable accessibilityLabel="Close" style={styles.overlay} onPress={() => setChoosing(false)}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          <Text accessibilityRole="header" style={styles.title}>Migrate from {symbol}</Text>
+          <Text style={styles.copy}>Where {symbol}'s community went next. Pick a destination, then choose to pay with {symbol}, SOL, a stablecoin or anything else in your wallet.</Text>
+          <ScrollView contentContainerStyle={styles.choices}>
+            <Text style={styles.label}>Park the payout</Text>
+            {[solAsset, usdcAsset].map(row => <Pressable key={row.mint} accessibilityRole="button" onPress={() => migrateInto(row)} style={({ pressed }) => [styles.choice, pressed && styles.dim]}>
+              <Icon token={row} size={32} />
+              <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text>
+                <Text style={styles.copy}>{report.parked ? `${report.parked} ${report.parked === 1 ? 'seller' : 'sellers'} parked in SOL or stablecoins` : 'Step out and wait'}</Text></View>
+            </Pressable>)}
+            {report.rows.length > 0 && <Text style={styles.label}>Where the community went</Text>}
+            {report.rows.map(row => <Pressable key={row.mint} accessibilityRole="button" onPress={() => migrateInto(row)} style={({ pressed }) => [styles.choice, pressed && styles.dim]}>
+              <Icon token={row} size={32} />
+              <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text>
+                <Text style={styles.copy}>{row.count} {row.count === 1 ? 'seller' : 'sellers'} moved here · {percent.format(row.share)} of next buys</Text></View>
+            </Pressable>)}
+          </ScrollView>
+          {!connected && <Text style={styles.copy}>Picking a destination asks your Seeker or Solana wallet to connect first.</Text>}
+          <Pressable accessibilityRole="button" onPress={() => setChoosing(false)} style={styles.small}><Text style={styles.label}>Cancel</Text></Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>}
     <Pressable accessibilityRole="link" style={styles.link} onPress={() => { void Linking.openURL('https://www.coingecko.com/en/api/').catch(() => {}); }}>
       <Text style={styles.linkText}>Migration data powered by CoinGecko API</Text>
     </Pressable>
@@ -172,5 +237,9 @@ const styles = StyleSheet.create({
   bar: { height: '100%', backgroundColor: colors.primary },
   risk: { gap: 5, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
   link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  overlay: { flex: 1, backgroundColor: '#000A', justifyContent: 'flex-end', alignItems: 'center' },
+  sheet: { width: '100%', maxWidth: 520, maxHeight: '88%', gap: 10, padding: 18, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel },
+  choices: { gap: 6 },
+  choice: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
   linkText: { color: colors.muted, textDecorationLine: 'underline', fontFamily: body, fontSize: 12 },
 });
