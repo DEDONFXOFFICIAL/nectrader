@@ -10,6 +10,7 @@ import ArrowUpFromLine from 'lucide-react-native/icons/arrow-up-from-line';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import LogOut from 'lucide-react-native/icons/log-out';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -20,6 +21,7 @@ import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
 import type { HoldingAction } from '../src/holding-destinations';
 import { Intro, Mark } from '../src/intro';
+import { MigrationPicker, type PickerToken } from '../src/migration-picker';
 import { PositionBrief } from '../src/position';
 import { ResearchPanel } from '../src/research-panels';
 import { connectWallet, disconnectWallet, restoreWallet } from '../src/seeker';
@@ -27,7 +29,8 @@ import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
 
-const sections = ['Wallet', 'Research', 'Exit plans'] as const;
+// Migrate leads: following observed sellers is NecTrader's core action. It also works without a wallet.
+const sections = ['Migrate', 'Wallet', 'Research', 'Exit plans'] as const;
 
 function TokenMark({ asset }: { asset: Asset }) {
   const image = tokenIcon(asset.mint, asset.logo);
@@ -58,9 +61,12 @@ export default function PortfolioScreen() {
   const connection = useRef(false);
   const [refresh, setRefresh] = useState(0);
   const [holds, setHolds] = useState<{ owner: string; rows?: Asset[]; partial?: boolean; error?: string }>();
-  const [section, setSection] = useState<(typeof sections)[number]>('Wallet');
+  const [section, setSection] = useState<(typeof sections)[number]>('Migrate');
+  const [guest, setGuest] = useState(false);
+  const [migrateMint, setMigrateMint] = useState<string>();
   const [transfer, setTransfer] = useState<TransferMode>();
-  const [trade, setTrade] = useState<{ asset: Asset; side: Side; holdingAction?: HoldingAction; presetAmount?: string; decisionId?: string; exitPlan?: boolean }>();
+  const [trade, setTrade] = useState<{ asset: Asset; side: Side; holdingAction?: HoldingAction; presetAmount?: string; decisionId?: string;
+    exitPlan?: boolean; destination?: PickerToken }>();
   const [position, setPosition] = useState<Asset>();
   const [planMint, setPlanMint] = useState<string>();
   const finish = useCallback(() => setIntro(false), []);
@@ -70,6 +76,21 @@ export default function PortfolioScreen() {
   const exitPlans = useExitPlans(owner);
   const replay = useDecisionReplay(owner, assets, !intro);
   const alertCount = replay.decisions.filter(item => item.status === 'new').length;
+  const latestAlert = replay.decisions.find(item => item.status === 'new');
+  const tabs = owner ? sections : (['Migrate'] as const);
+
+  function openPicker(mint: string) {
+    setMigrateMint(mint);
+    setSection('Migrate');
+    setPosition(undefined);
+  }
+
+  // Held token: swap it straight into the destination. Not held: buy the destination with SOL.
+  function quoteMigration(source: PickerToken, destination: PickerToken) {
+    const held = assets.find(asset => asset.mint === source.mint && Number(asset.balance) > 0);
+    if (held) setTrade({ asset: held, side: 'sell', holdingAction: 'migrate', destination });
+    else setTrade({ asset: { ...destination, balance: '0' }, side: 'buy' });
+  }
 
   useEffect(() => {
     let active = true;
@@ -119,7 +140,8 @@ export default function PortfolioScreen() {
       return;
     }
     setOwner(undefined);
-    setSection('Wallet');
+    setGuest(false);
+    setSection('Migrate');
     setHolds(undefined);
     setPlanMint(undefined);
     setNotice('');
@@ -130,11 +152,15 @@ export default function PortfolioScreen() {
   return (
     <SafeAreaView style={styles.background}>
       <Head><title>NecTrader</title></Head>
-      {intro ? <Intro onFinish={finish} /> : !owner ? (
+      {intro ? <Intro onFinish={finish} /> : !owner && !guest ? (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.entry}>
           <View style={styles.shell}>
             <View style={[styles.brand, styles.entryBrand]} accessible accessibilityLabel="NecTrader"><Mark size={60} /><Text style={styles.wordmark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
-            <Button title={connecting ? 'Connecting…' : 'Connect Wallet'} primary disabled={connecting} onPress={() => void connect()} />
+            <Text style={styles.tagline}>Follow the sellers.</Text>
+            <Text style={[styles.muted, styles.center]}>See where a token's sellers moved their money over the last 30 days, then follow them with a live Jupiter quote.</Text>
+            <Button title="Explore without a wallet" primary onPress={() => setGuest(true)} />
+            <Button title={connecting ? 'Connecting…' : 'Connect Wallet'} disabled={connecting} onPress={() => void connect()} />
+            <Text style={[styles.mini, styles.center]}>Research works without a wallet. Connect one only to trade: you approve every swap in your Solana wallet, and NecTrader never sees your keys.</Text>
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
@@ -143,7 +169,9 @@ export default function PortfolioScreen() {
           <View style={styles.shell}>
             <View style={styles.header}>
               <View style={styles.brand} accessible accessibilityLabel="NecTrader"><Mark size={34} /><Text style={styles.headerMark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
-              <View style={styles.headerIcons}>
+              {!owner ? <Pressable accessibilityRole="button" disabled={connecting} onPress={() => void connect()} style={[styles.button, styles.primary]}>
+                <Text style={[styles.buttonText, styles.primaryText]}>{connecting ? 'Connecting…' : 'Connect wallet'}</Text>
+              </Pressable> : <View style={styles.headerIcons}>
                 <Pressable accessibilityRole="button" accessibilityLabel="Refresh wallet balances" style={styles.iconButton}
                   onPress={() => setRefresh(value => value + 1)}>
                   <RefreshCw size={18} color={colors.text} />
@@ -152,10 +180,23 @@ export default function PortfolioScreen() {
                   onPress={() => void leaveWallet()}>
                   <LogOut size={18} color={colors.text} />
                 </Pressable>
-              </View>
+              </View>}
             </View>
-            <View accessibilityRole="tablist" style={styles.tabs}>
-              {sections.map(item => (
+            {latestAlert && <View style={styles.alertCard} accessibilityLiveRegion="polite">
+              <View style={styles.row}><TriangleAlert size={17} color={colors.red} />
+                <Text style={styles.alertTitle}>Rotation alert · {latestAlert.symbol}</Text></View>
+              <Text style={styles.muted}>Sells rose to {Math.round(latestAlert.pressure.currentSellShare)}% of traded USD in the last 15 minutes, from {Math.round(latestAlert.pressure.priorSellShare)}% in the 45 before.</Text>
+              <View style={styles.row}>
+                <Pressable accessibilityRole="button" style={[styles.button, styles.primary, styles.grow]} onPress={() => openPicker(latestAlert.mint)}>
+                  <Text style={[styles.buttonText, styles.primaryText]}>See where sellers go</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" style={[styles.button, styles.grow]} onPress={() => setSection('Research')}>
+                  <Text style={styles.buttonText}>Open alert</Text>
+                </Pressable>
+              </View>
+            </View>}
+            {tabs.length > 1 && <View accessibilityRole="tablist" style={styles.tabs}>
+              {tabs.map(item => (
                 <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
                   style={[styles.tab, section === item && styles.activeTab]} onPress={() => setSection(item)}>
                   <Text style={[styles.buttonText, section === item && styles.accent]}>
@@ -163,8 +204,11 @@ export default function PortfolioScreen() {
                   </Text>
                 </Pressable>
               ))}
-            </View>
-            {section === 'Wallet' ? <>
+            </View>}
+            {section === 'Migrate' || !owner ? (
+              <MigrationPicker holdings={assets} mint={migrateMint} onMint={setMigrateMint} connected={Boolean(owner)}
+                onConnect={() => void connect()} onQuote={quoteMigration} />
+            ) : section === 'Wallet' ? <>
               <View style={styles.balanceCard}>
                 <View style={styles.between}>
                   <View style={styles.row}><WalletCards size={16} color={colors.primary} /><Text style={styles.label}>SOL balance</Text></View>
@@ -172,6 +216,7 @@ export default function PortfolioScreen() {
                 </View>
                 <Text style={styles.balance}>{sol ? units(sol.balance) + ' SOL' : holdings?.rows && !holdings.partial ? '0 SOL' : '—'}</Text>
                 <Text style={styles.muted}>{shortAddress(owner)}</Text>
+                <Text style={styles.mini}>Connected through Solana Mobile Wallet Adapter. Your wallet signs every swap and transfer on this device; NecTrader never holds your keys.</Text>
                 <View style={styles.actions}>
                   <Pressable accessibilityRole="button" accessibilityLabel="Buy tokens" style={[styles.action, styles.primary]} onPress={() => setTrade({ asset: solAsset, side: 'buy' })}>
                     <ArrowDownLeft size={17} color={colors.bg} /><Text style={[styles.actionText, styles.primaryText]}>Buy</Text>
@@ -207,7 +252,7 @@ export default function PortfolioScreen() {
                   holdings?.rows ? 'This wallet holds no tokens.' : 'Loading balances…')}</Text>}
               </View>
             </> : section === 'Research' ? (
-              <ResearchPanel holdings={assets} replay={replay} onReview={(item, asset, amount) =>
+              <ResearchPanel holdings={assets} replay={replay} onMigrate={openPicker} onReview={(item, asset, amount) =>
                 setTrade({ asset, side: 'sell', presetAmount: amount, decisionId: item.id })} />
             ) : (
               <ExitPlanPanel key={planMint} assets={assets} selected={planMint} {...exitPlans}
@@ -221,13 +266,13 @@ export default function PortfolioScreen() {
       {owner && position && (
         <PositionBrief key={position.mint} asset={position} owner={owner} onClose={() => setPosition(undefined)}
           onStables={amount => { setTrade({ asset: position, side: 'sell', holdingAction: 'stables', presetAmount: amount }); setPosition(undefined); }}
-          onMigrate={() => { setTrade({ asset: position, side: 'sell', holdingAction: 'migrate' }); setPosition(undefined); }}
+          onMigrate={() => openPicker(position.mint)}
           onResearch={() => { setSection('Research'); setPosition(undefined); }}
           onPlan={() => { setPlanMint(position.mint); setSection('Exit plans'); setPosition(undefined); }} />
       )}
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
-          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount}
+          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} destination={trade.destination}
           onClose={() => setTrade(undefined)} onSettled={receipt => {
             const amount = trade.presetAmount;
             if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {
@@ -255,6 +300,11 @@ const styles = StyleSheet.create({
   entry: { flexGrow: 1, justifyContent: 'center', padding: 23, alignItems: 'center' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   entryBrand: { justifyContent: 'center', paddingBottom: 18 },
+  tagline: { color: colors.text, fontFamily: display, fontSize: 24, textAlign: 'center', letterSpacing: -0.6 },
+  center: { textAlign: 'center' },
+  grow: { flex: 1 },
+  alertCard: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.red, backgroundColor: colors.panel },
+  alertTitle: { color: colors.text, fontFamily: strong, fontSize: 14 },
   wordmark: { color: colors.text, fontFamily: display, fontSize: 35, letterSpacing: -1.8 },
   headerMark: { color: colors.text, fontFamily: display, fontSize: 22, letterSpacing: -1 },
   accent: { color: colors.primary },

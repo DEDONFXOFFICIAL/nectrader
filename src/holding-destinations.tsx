@@ -12,6 +12,7 @@ type MigrationRow = Token & {
 type Migration = {
   pool: { name: string } | null; span?: { first: number; last: number }; purchases: number; hours: number;
   reviewed: number; sellers: number; history: number; sampleTrades: number; sources: string[]; reason?: string; limit?: string;
+  followDays?: number | null;
   rows: MigrationRow[];
 };
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
@@ -30,7 +31,7 @@ export function HoldingDestinations({ mode, asset, selected, onSelect, disabled 
     const init = { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: mode, mint: asset.mint }), signal: controller.signal };
     const load = mode === 'migrate'
-      ? request<Migration>('/api/trader', init, 34_000).then(data => {
+      ? request<Migration>('/api/trader', init, 58_000).then(data => {
         if (!controller.signal.aborted) setReport(data);
         return data;
       })
@@ -61,7 +62,8 @@ export function HoldingDestinations({ mode, asset, selected, onSelect, disabled 
       {report?.pool && <Text style={styles.copy}>{report.pool.name} · {report.sampleTrades} sampled sell trades</Text>}
       {report && <Text style={styles.copy}>Reviewed {report.reviewed} of {report.sellers} sampled sellers. {report.history} had usable wallet history.</Text>}
       {report?.span && <Text style={styles.copy}>{date.format(report.span.first)} to {date.format(report.span.last)} UTC.</Text>}
-      {!!report?.purchases && <Text style={styles.copy}>Share of {report.purchases} observed first later buys within {report.hours} hours of a sale.</Text>}
+      {!!report?.purchases && <Text style={styles.copy}>Share of {report.purchases} observed first later buys {report.followDays
+        ? `up to ${report.followDays} days after a sale` : `within ${report.hours} hours of a sale`}.</Text>}
       {!!report?.rows.length && <Text style={styles.copy}>The chart lists non-stablecoin destinations. Paths follow activity by address.</Text>}
       {report?.sources.includes('Helius') && <Text style={styles.copy}>Helius supplied some wallet history.</Text>}
     </>}

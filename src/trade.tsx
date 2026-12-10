@@ -27,8 +27,9 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
   );
 }
 
-export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, onClose, onSettled }: {
-  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string; onClose: () => void;
+export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, onClose, onSettled }: {
+  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string;
+  destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; onClose: () => void;
   onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
 }) {
   const [side, setSide] = useState(initialSide);
@@ -36,7 +37,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   const [destinations, setDestinations] = useState(() => unique([asset, solAsset, usdcAsset, ...assets]));
   const [destinationMint, setDestinationMint] = useState('');
   const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
-  const [picked, setPicked] = useState<Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>>();
+  const [picked, setPicked] = useState<Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'> | undefined>(destination);
   const [amount, setAmount] = useState(presetAmount ?? '');
   const [quote, setQuote] = useState<Quote>();
   const [notice, setNotice] = useState('');

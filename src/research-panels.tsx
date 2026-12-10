@@ -84,6 +84,7 @@ export function ExitCapacity({ asset, onReview }: { asset: Asset; onReview: (amo
   return <View style={styles.panel}>
     <Text accessibilityRole="header" style={styles.title}>Exit capacity</Text>
     <Text style={styles.copy}>See what 10%, 25% and 100% of your holding could return.</Text>
+    <Text style={styles.risk}>Risk label: based on live Jupiter quotes and sampled pool volume, not the full order book. Larger sells can fill worse than quoted.</Text>
     <Action onPress={refresh} disabled={quotes.pending}>{quotes.pending ? 'Getting quotes…' : result ? 'Refresh quotes' : 'Check live quotes'}</Action>
     {quotes.error ? <Text accessibilityLiveRegion="polite" style={styles.copy}>{quotes.error}</Text> : null}
     {result && <Text style={styles.copy}>Estimates from Jupiter. Quotes can change before signing.</Text>}
@@ -161,8 +162,8 @@ function PortfolioOverlap({ mints, holdings }: { mints: string[]; holdings: Asse
   </View>;
 }
 
-function DecisionCard({ item, asset, onDismiss, onReview }: {
-  item: Decision; asset?: Asset; onDismiss: () => void; onReview: (amount?: string) => void;
+function DecisionCard({ item, asset, onDismiss, onReview, onMigrate }: {
+  item: Decision; asset?: Asset; onDismiss: () => void; onReview: (amount?: string) => void; onMigrate: () => void;
 }) {
   const signal = item.pressure;
   const trace = item.evidence?.trace;
@@ -208,14 +209,16 @@ function DecisionCard({ item, asset, onDismiss, onReview }: {
       </> : <Text style={styles.copy}>{age < 7 * 86_400_000 ? 'Price review opens seven days after this alert.' : 'Seven-day price comparison unavailable.'}</Text>}
     </View>
     <View style={styles.actions}>
+      <Action selected onPress={onMigrate}>See where sellers go</Action>
       {!item.review && <Action disabled={!asset} onPress={() => onReview(amount)}>Review a sell</Action>}
       {item.status === 'new' && <Action onPress={onDismiss}>Dismiss alert</Action>}
     </View>
   </View>;
 }
 
-export function ResearchPanel({ holdings, replay, onReview }: {
+export function ResearchPanel({ holdings, replay, onReview, onMigrate }: {
   holdings: Asset[]; replay: ReturnType<typeof useDecisionReplay>; onReview: (item: Decision, asset: Asset, amount?: string) => void;
+  onMigrate: (mint: string) => void;
 }) {
   const [limit, setLimit] = useState(5);
   const mints = replay.watched.filter(mint => holdings.some(asset => asset.mint === mint));
@@ -246,6 +249,7 @@ export function ResearchPanel({ holdings, replay, onReview }: {
       {replay.decisions.slice(0, limit).map(item => {
         const asset = holdings.find(holding => holding.mint === item.mint);
         return <DecisionCard key={item.id} item={item} asset={asset} onDismiss={() => replay.mark(item.id, 'dismissed')}
+          onMigrate={() => { if (item.status === 'new') replay.mark(item.id, 'reviewed'); onMigrate(item.mint); }}
           onReview={amount => {
             if (!asset) return;
             replay.mark(item.id, 'reviewed');
@@ -267,6 +271,7 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontFamily: strong, fontSize: 13, fontVariant: ['tabular-nums'] },
   copy: { color: colors.muted, fontFamily: body, fontSize: 13, lineHeight: 19, fontVariant: ['tabular-nums'] },
   alert: { color: colors.red, fontFamily: body, fontSize: 13 },
+  risk: { color: colors.text, fontFamily: body, fontSize: 12, lineHeight: 18, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
   icon: { height: 22, width: 22, borderRadius: 11 },
   token: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   button: { borderRadius: 8, minHeight: 44, borderColor: colors.line, borderWidth: 1, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center' },

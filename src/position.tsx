@@ -56,7 +56,7 @@ export function PositionBrief({ asset, owner, onClose, onStables, onMigrate, onP
                 <Text style={styles.subhead}>Sell to stables</Text>
               </Pressable>
               <Pressable accessibilityRole="button" onPress={onMigrate} style={[styles.button, styles.action, styles.primary]}>
-                <Text style={styles.primaryText}>Migrate</Text>
+                <Text style={styles.primaryText}>Where sellers go</Text>
               </Pressable>
             </View>
             <View style={styles.block}>
@@ -68,12 +68,13 @@ export function PositionBrief({ asset, owner, onClose, onStables, onMigrate, onP
                 ? ' from ' + time.format(position.first) + ' to ' + time.format(position.last) + ' UTC.' : '.'}</Text>}
               {position?.entry != null && <Text style={styles.copy}>Your first buy found was {time.format(position.entry)} UTC.</Text>}
               <Text style={styles.copy}>Still holding is unavailable for this buyer sample.</Text>
+              <Text style={styles.risk}>Risk label: based on a recent sample of buyers' trades, not every holder or the full order book.</Text>
             </View>
             <View style={styles.block}>
               <Text accessibilityRole="header" style={styles.subhead}>Flow Pressure</Text>
               {typeof pressure?.score === 'number' ? <>
                 <Text style={styles.score}>{percent.format(pressure.score)} / 100</Text>
-                <Text style={styles.copy}>{pressure.sampleSize} reported swaps in {pressure.poolName} over the last hour.</Text>
+                <Text style={styles.copy}>{pressure.sampleSize} reported swaps in {pressure.poolName} over the last hour. Based on sampled volume, not the full order book.</Text>
               </> : <Text style={styles.copy}>{pressure === undefined && mint !== solMint ? 'Checking the main pool…' : 'Main-pool pressure is unavailable.'}</Text>}
             </View>
             <ExitCapacity key={asset.balance} asset={asset} onReview={onStables} />
@@ -107,4 +108,5 @@ const styles = StyleSheet.create({
   action: { flex: 1 },
   primary: { borderColor: colors.primary, backgroundColor: colors.primary },
   primaryText: { color: colors.bg, fontFamily: strong, fontSize: 14 },
+  risk: { color: colors.text, fontFamily: body, fontSize: 12, lineHeight: 18, padding: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
 });
