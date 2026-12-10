@@ -55,8 +55,8 @@ NecTrader shows sampled evidence, not trade advice, and says so on screen:
 
 Install the signed ARM64 preview on Seeker. See the release page for the APK checksum and testing status.
 
-- [Download the NecTrader APK](https://github.com/DEDONFXOFFICIAL/nectrader/releases/download/v1.0.5-preview.1/NecTrader-1.0.5-arm64.apk)
-- [Android preview release notes](https://github.com/DEDONFXOFFICIAL/nectrader/releases/tag/v1.0.5-preview.1)
+- [Download the NecTrader APK](https://github.com/DEDONFXOFFICIAL/nectrader/releases/download/v1.0.6-preview.1/NecTrader-1.0.6-arm64.apk)
+- [Android preview release notes](https://github.com/DEDONFXOFFICIAL/nectrader/releases/tag/v1.0.6-preview.1)
 
 ## Run locally
 
