@@ -190,7 +190,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.sheetContent}>
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>{holdingAction === 'stables' ? 'Exit to stables'
-                : holdingAction === 'migrate' ? 'Migrate ' + asset.symbol : side === 'buy' ? 'Migrate into ' + (receiving?.symbol ?? 'a token') : 'Exit ' + paying.symbol}</Text>
+                : holdingAction === 'migrate' ? 'Follow from ' + asset.symbol : side === 'buy' ? 'Follow into ' + (receiving?.symbol ?? 'a token') : 'Exit ' + paying.symbol}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close trade" disabled={Boolean(busy)} onPress={close} style={styles.iconButton}>
                 <X size={19} color={colors.text} />
               </Pressable>
@@ -200,14 +200,14 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
                 <Pressable key={value} accessibilityRole="button" disabled={locked} accessibilityState={{ selected: side === value, disabled: locked }}
                   onPress={() => { setSide(value); setSelection({}); setAmount(''); clearQuote(); }}
                   style={[styles.option, side === value && styles.selected]}>
-                  <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Migrate' : 'Exit'}</Text>
+                  <Text style={[styles.buttonText, side === value && styles.selectedText]}>{value === 'buy' ? 'Follow' : 'Exit'}</Text>
                 </Pressable>
               ))}
             </View>}
             {holdingAction && <HoldingDestinations mode={holdingAction} asset={asset} selected={picked} disabled={locked}
               onSelect={token => { clearQuote(); setPicked(token); Keyboard.dismiss(); }} />}
             <View style={styles.field}>
-              <Text style={styles.note}>{holdingAction ? 'You pay with ' + paying.symbol : side === 'buy' ? 'Migrate with' : 'Exit from'}</Text>
+              <Text style={styles.note}>{holdingAction ? 'You pay with ' + paying.symbol : side === 'buy' ? 'Follow with' : 'Exit from'}</Text>
               {!holdingAction && <Tokens label="Pay with" options={wallets} selected={paying.mint} disabled={locked} onSelect={selectPay} />}
               <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal" editable={!locked}
                 placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={30} style={styles.amount}
@@ -216,7 +216,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
             </View>
             {!holdingAction && <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>}
             {(!holdingAction || (quote && receiving)) && <View style={styles.field}>
-              <Text style={styles.note}>{side === 'buy' && !holdingAction ? 'Migrate into' : 'You receive'}</Text>
+              <Text style={styles.note}>{side === 'buy' && !holdingAction ? 'Follow into' : 'Exit into'}</Text>
               {!holdingAction && <>
               <Tokens label="Receive" options={destinations.filter(item => item.mint !== paying.mint)} selected={genericReceive.mint}
                 disabled={locked} onSelect={selectReceive} />

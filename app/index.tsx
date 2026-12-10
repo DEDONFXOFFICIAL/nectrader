@@ -2,6 +2,7 @@ import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
 import { SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk/700Bold';
 import { useFonts } from 'expo-font';
+import { useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import ArrowDownLeft from 'lucide-react-native/icons/arrow-down-left';
 import ArrowDownToLine from 'lucide-react-native/icons/arrow-down-to-line';
@@ -15,7 +16,7 @@ import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, withinBalance, type Asset, type Side } from '../src/data';
+import { findToken, getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, withinBalance, type Asset, type Side } from '../src/data';
 import { useDecisionReplay } from '../src/decision-replay';
 import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
@@ -78,6 +79,35 @@ export default function PortfolioScreen() {
   const alertCount = replay.decisions.filter(item => item.status === 'new').length;
   const latestAlert = replay.decisions.find(item => item.status === 'new');
   const tabs = owner ? sections : (['Migrate'] as const);
+
+  // A NecFlow QR code opens nektrader://follow?from=&to=: show that token's community, then follow into the destination.
+  const link = useLocalSearchParams<{ from?: string; to?: string }>();
+  const [pendingFollow, setPendingFollow] = useState<{ from?: string; to: Asset }>();
+  useEffect(() => {
+    const from = typeof link.from === 'string' && validAddress(link.from) ? link.from : undefined;
+    const to = typeof link.to === 'string' && validAddress(link.to) ? link.to : undefined;
+    if (!from && !to) return;
+    setGuest(true);
+    setSection('Migrate');
+    setPosition(undefined);
+    if (from) setMigrateMint(from);
+    if (!to) return;
+    const controller = new AbortController();
+    void findToken(to, controller.signal).then(token => setPendingFollow({ from, to: token }))
+      .catch(() => { if (!controller.signal.aborted) setNotice('The token from that QR code could not be found.'); });
+    return () => controller.abort();
+  }, [link.from, link.to]);
+  useEffect(() => {
+    if (!pendingFollow) return;
+    if (!owner) { void connect(); return; }
+    if (!holdings) return;
+    const { from, to } = pendingFollow;
+    setPendingFollow(undefined);
+    const held = Boolean(from) && assets.some(asset => asset.mint === from && Number(asset.balance) > 0);
+    setTrade({ asset: to, side: 'buy', destination: to, payWith: held ? from : undefined });
+    // connect and assets change every render; the follow only waits on the wallet and its balances.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFollow, owner, holdings]);
 
   function openPicker(mint: string) {
     setMigrateMint(mint);
@@ -218,8 +248,8 @@ export default function PortfolioScreen() {
                 <Text style={styles.muted}>{shortAddress(owner)}</Text>
                 <Text style={styles.mini}>Connected through Solana Mobile Wallet Adapter. Your wallet signs every swap and transfer on this device; NecTrader never holds your keys.</Text>
                 <View style={styles.actions}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Migrate into a token" style={[styles.action, styles.primary]} onPress={() => setTrade({ asset: solAsset, side: 'buy' })}>
-                    <ArrowDownLeft size={17} color={colors.bg} /><Text style={[styles.actionText, styles.primaryText]}>Migrate</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Follow into a token" style={[styles.action, styles.primary]} onPress={() => setTrade({ asset: solAsset, side: 'buy' })}>
+                    <ArrowDownLeft size={17} color={colors.bg} /><Text style={[styles.actionText, styles.primaryText]}>Follow</Text>
                   </Pressable>
                   <Pressable accessibilityRole="button" accessibilityLabel="Exit a token" style={styles.action} onPress={() => setTrade({ asset: sol ?? assets[0] ?? solAsset, side: 'sell' })}>
                     <ArrowUpRight size={17} color={colors.text} /><Text style={styles.actionText}>Exit</Text>
