@@ -23,7 +23,11 @@ const starters: PickerToken[] = [
   { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP', name: 'Jupiter' },
 ];
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
-const list = new Intl.ListFormat('en-US');
+// Hermes on Android has no Intl.ListFormat, so join "A, B and C" by hand.
+const list = {
+  format: (items: string[]) => items.length < 2 ? items.join('')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`,
+};
 const days = (value: number) => value < 1 ? 'within a day' : `about ${Math.round(value)} ${Math.round(value) === 1 ? 'day' : 'days'} after the sale`;
 
 export function getMigration(mint: string, signal: AbortSignal) {
