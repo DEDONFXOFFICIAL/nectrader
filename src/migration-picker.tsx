@@ -123,8 +123,8 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
 
   return <View style={styles.stack}>
     <View style={styles.hero}>
-      <Text accessibilityRole="header" style={styles.title}>Follow the sellers</Text>
-      <Text style={styles.copy}>See where sellers of a token moved their money next, then follow them with one live Jupiter quote.</Text>
+      <Text accessibilityRole="header" style={styles.title}>Follow the community</Text>
+      <Text style={styles.copy}>See where the community moved in the last 30 days, then follow them with a live Jupiter quote.</Text>
     </View>
     <Text style={styles.label}>{trending === null ? 'Finding what is trending on Solana…' : live ? 'Trending on Solana now' : 'Popular tokens'}</Text>
     <View style={styles.chips}>

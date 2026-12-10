@@ -209,7 +209,7 @@ function DecisionCard({ item, asset, onDismiss, onReview, onMigrate }: {
       </> : <Text style={styles.copy}>{age < 7 * 86_400_000 ? 'Price review opens seven days after this alert.' : 'Seven-day price comparison unavailable.'}</Text>}
     </View>
     <View style={styles.actions}>
-      <Action selected onPress={onMigrate}>See where sellers go</Action>
+      <Action selected onPress={onMigrate}>See where the community went</Action>
       {!item.review && <Action disabled={!asset} onPress={() => onReview(amount)}>Review a sell</Action>}
       {item.status === 'new' && <Action onPress={onDismiss}>Dismiss alert</Action>}
     </View>

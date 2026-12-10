@@ -1,6 +1,6 @@
 # NecTrader
 
-**Follow the sellers.** NecTrader shows where a Solana token's sellers moved their money over the last 30 days, then lets you follow them with one live Jupiter quote.
+**Follow the community.** NecTrader shows where a Solana token's community moved in the last 30 days, then lets you follow them with a live Jupiter quote.
 
 Pick a token, or paste any mint. NecTrader samples the token's sells across 30 days and follows each seller for up to 30 days after the sale. It then tells you, in plain English, what they bought next:
 

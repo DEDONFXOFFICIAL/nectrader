@@ -156,8 +156,8 @@ export default function PortfolioScreen() {
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.entry}>
           <View style={styles.shell}>
             <View style={[styles.brand, styles.entryBrand]} accessible accessibilityLabel="NecTrader"><Mark size={60} /><Text style={styles.wordmark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
-            <Text style={styles.tagline}>Follow the sellers.</Text>
-            <Text style={[styles.muted, styles.center]}>See where a token's sellers moved their money over the last 30 days, then follow them with a live Jupiter quote.</Text>
+            <Text style={styles.tagline}>Follow the community.</Text>
+            <Text style={[styles.muted, styles.center]}>See where the community moved in the last 30 days, then follow them with a live Jupiter quote.</Text>
             <Button title="Explore without a wallet" primary onPress={() => setGuest(true)} />
             <Button title={connecting ? 'Connecting…' : 'Connect Wallet'} disabled={connecting} onPress={() => void connect()} />
             <Text style={[styles.mini, styles.center]}>Research works without a wallet. Connect one only to trade: you approve every swap in your Solana wallet, and NecTrader never sees your keys.</Text>
@@ -188,7 +188,7 @@ export default function PortfolioScreen() {
               <Text style={styles.muted}>Sells rose to {Math.round(latestAlert.pressure.currentSellShare)}% of traded USD in the last 15 minutes, from {Math.round(latestAlert.pressure.priorSellShare)}% in the 45 before.</Text>
               <View style={styles.row}>
                 <Pressable accessibilityRole="button" style={[styles.button, styles.primary, styles.grow]} onPress={() => openPicker(latestAlert.mint)}>
-                  <Text style={[styles.buttonText, styles.primaryText]}>See where sellers go</Text>
+                  <Text style={[styles.buttonText, styles.primaryText]}>See where the community went</Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" style={[styles.button, styles.grow]} onPress={() => setSection('Research')}>
                   <Text style={styles.buttonText}>Open alert</Text>
