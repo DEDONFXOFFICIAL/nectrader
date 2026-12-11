@@ -22,6 +22,7 @@
     "plugins": [
       "expo-router",
       "./plugins/with-windows-cmake-paths",
+      "./plugins/with-keep-workmanager",
       "expo-font",
       [
         "expo-dev-client",

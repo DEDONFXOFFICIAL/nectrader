@@ -244,7 +244,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
                 <View style={styles.token}><Logo token={receiving} size={30} />
                   <View><Text style={styles.amount}>{units(quote.estimated)} {receiving.symbol}</Text>
                     <Text style={styles.tokenName}>{receiving.name}</Text></View></View>
-                <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.</Text>
+                <Text style={styles.note}>Minimum {units(quote.minimum)} {receiving.symbol}. Slippage {quote.slippageBps / 100}%.{typeof quote.feePercent === 'number' ? ` NecFlow fee ${quote.feePercent}%.` : ''}</Text>
                 {side === 'sell' && <>
                   <Text style={styles.note}>{quote.priceImpactPercent === undefined
                     ? 'Price impact is unavailable for this quote.'

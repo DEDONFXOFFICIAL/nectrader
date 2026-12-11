@@ -23,7 +23,9 @@ const icons: Record<string, ImageSourcePropType> = {
 
 export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number; logo?: string };
 export type Quote = { estimated: string; minimum: string; slippageBps: number; transaction: string; order: string; expiresAt: number;
-  priceImpactPercent?: number; exitPool?: { name: string; sharePercent: number } };
+  priceImpactPercent?: number; exitPool?: { name: string; sharePercent: number };
+  /** NecFlow's swap fee in percent, when one applies. */
+  feePercent?: number };
 export type Pressure = { poolName: string; score: number | null; basis: 'usd' | 'swaps'; sampleSize: number;
   windowHours: number; coverage: 'pool' | 'sample'; asOf: number };
 export type Position = { entry: number | null; percentEarlier: number | null; peers: number; trades: number;
