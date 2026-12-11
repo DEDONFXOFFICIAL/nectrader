@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
-import { signWalletSwap } from './seeker';
+import { signWalletSwap, walletLost, walletProblem } from './seeker';
 import { body, colors, display, strong } from './theme';
 
 const unique = (assets: Asset[]) => assets.filter((asset, index) => assets.findIndex(item => item.mint === asset.mint) === index);
@@ -36,10 +36,11 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
   );
 }
 
-export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, payWith, onClose, onSettled }: {
+export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, payWith, onClose, onSettled, onDisconnected }: {
   asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string;
   destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; payWith?: string; onClose: () => void;
   onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
+  onDisconnected?: () => void;
 }) {
   const [side, setSide] = useState(initialSide);
   const [wallets] = useState(() => assets.length ? assets : [solAsset]);
@@ -54,7 +55,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   const [finished, setFinished] = useState<{ signature?: string }>();
   const pending = useRef(false);
   const request = useRef<AbortController | null>(null);
-  const plannedQuote = useRef(Boolean(presetAmount && !holdingAction));
+  const quoting = useRef<AbortController | null>(null);
   const buyTarget = asset.mint === solMint ? usdcMint : asset.mint;
   const preferredPay = selection.pay ?? (side === 'buy' ? payWith ?? solMint : asset.mint);
   const preferredReceive = selection.receive ?? (side === 'buy' ? (holdingAction ? undefined : destination?.mint) ?? buyTarget : asset.mint === usdcMint ? solMint : usdcMint);
@@ -67,21 +68,27 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   const amountValid = /^\d{1,20}(\.\d{1,9})?$/.test(normalized) && Number(normalized) > 0;
   const hasFunds = amountValid && withinBalance(normalized, paying.balance);
   const canReview = hasFunds && Boolean(receiving);
-  const locked = Boolean(busy || finished);
+  // A live quote refreshing in the background never locks the form.
+  const locked = Boolean((busy && busy !== 'quote') || finished);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => { request.current?.abort(); quoting.current?.abort(); }, []);
+
+  // Live quote: fetched as soon as the amount is covered by the balance, and refreshed before it expires.
+  const receiveMint = receiving?.mint;
+  const walletBusy = busy === 'wallet' || busy === 'submit' || busy === 'token';
   useEffect(() => {
-    if (!plannedQuote.current || !hasFunds) return;
-    const timer = setTimeout(() => {
-      plannedQuote.current = false;
-      void review();
-    }, 0);
+    if (!hasFunds || !receiveMint || finished || walletBusy) return;
+    const delay = quote ? Math.max(1_000, quote.expiresAt - Date.now() - 12_000) : 450;
+    const timer = setTimeout(() => void review(), delay);
     return () => clearTimeout(timer);
-  });
+  }, [hasFunds, receiveMint, paying.mint, normalized, side, quote, finished, walletBusy]);
 
   function clearQuote() {
+    quoting.current?.abort();
+    quoting.current = null;
     setQuote(undefined);
     setNotice('');
+    setBusy(current => current === 'quote' ? undefined : current);
   }
 
   function selectPay(mint: string) {
@@ -121,34 +128,40 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     }
   }
 
-  async function review() {
+  async function review(): Promise<Quote | undefined> {
     if (!hasFunds || !receiving || pending.current || finished) return;
+    quoting.current?.abort();
     const controller = new AbortController();
-    request.current = controller;
-    pending.current = true;
-    setNotice('');
+    quoting.current = controller;
     setBusy('quote');
     try {
       const result = await getQuote(paying.mint, receiving.mint, normalized, owner, controller.signal, side === 'sell');
-      if (!controller.signal.aborted) setQuote(result);
+      if (controller.signal.aborted) return;
+      setNotice('');
+      setQuote(result);
+      return result;
     } catch (error) {
       if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : 'The quote is unavailable.');
     } finally {
-      pending.current = false;
-      if (!controller.signal.aborted) setBusy(undefined);
+      if (quoting.current === controller) {
+        quoting.current = null;
+        setBusy(current => current === 'quote' ? undefined : current);
+      }
     }
   }
 
   async function approve() {
-    if (!quote || pending.current || finished) return;
-    const reviewed = quote;
+    if (pending.current || finished) return;
+    // A quote about to expire is replaced first, so the wallet always signs a fresh one.
+    const reviewed = quote && quote.expiresAt - Date.now() > 20_000 ? quote : await review();
+    if (!reviewed || pending.current) return;
+    quoting.current?.abort();
     pending.current = true;
     setNotice('');
     setBusy('wallet');
     try {
-      if (reviewed.expiresAt <= Date.now()) throw new Error('The quote expired. Request a new quote.');
       const signed = await signWalletSwap(owner, reviewed.transaction);
-      if (reviewed.expiresAt <= Date.now()) throw new Error('The quote expired during approval. Request a new quote.');
+      if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');
       setBusy('submit');
       const result = await executeQuote(signed, reviewed.order);
       setQuote(undefined);
@@ -160,7 +173,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           break;
         case 'failed':
           setFinished({ signature: result.signature });
-          setNotice('Jupiter reported that the swap failed. Check the transaction if it appears below.');
+          setNotice(result.reason ? `The swap failed: ${result.reason}` : 'The swap failed on chain. Nothing left your wallet except the network fee. Try again with a fresh quote.');
           onSettled();
           break;
         case 'rejected':
@@ -173,10 +186,9 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           break;
       }
     } catch (error) {
-      const code = (error as { code?: string })?.code;
       setQuote(undefined);
-      setNotice(code === 'cancelled' || code === 'request-declined' ? 'Wallet approval was declined.' :
-        error instanceof Error ? error.message : 'Could not approve the swap.');
+      setNotice(walletProblem(error));
+      if (await walletLost(owner)) onDisconnected?.();
     } finally {
       pending.current = false;
       setBusy(undefined);
@@ -247,10 +259,12 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
             {amountValid && !hasFunds && !finished && <Text style={styles.note}>Your balance does not cover this amount.</Text>}
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.note}>{notice}</Text> : null}
             {!finished && <Pressable accessibilityRole="button" disabled={locked || !canReview} accessibilityState={{ disabled: locked || !canReview }}
-              onPress={() => { Keyboard.dismiss(); void (quote ? approve() : review()); }}
+              onPress={() => { Keyboard.dismiss(); void approve(); }}
               style={[styles.primary, (locked || !canReview) && styles.disabled]}>
-              <Text style={styles.primaryText}>{busy === 'quote' ? 'Getting quote…' : busy === 'wallet' ? 'Waiting for wallet…' :
-                busy === 'submit' ? 'Submitting swap…' : quote ? 'Approve in wallet' : 'Get live quote'}</Text>
+              <Text style={styles.primaryText}>{!amountValid ? 'Enter an amount' : !hasFunds ? `Not enough ${paying.symbol}` :
+                busy === 'wallet' ? 'Approve in your wallet…' : busy === 'submit' ? 'Confirming swap…' :
+                  busy === 'quote' && !quote ? 'Getting the best price…' : side === 'buy' && !holdingAction ? `Follow into ${receiving?.symbol ?? 'token'}`
+                    : `Swap to ${receiving?.symbol ?? 'token'}`}</Text>
             </Pressable>}
             {finished?.signature && <Pressable accessibilityRole="link" style={styles.primary} onPress={() => {
               void Linking.openURL('https://explorer.solana.com/tx/' + encodeURIComponent(finished.signature!))

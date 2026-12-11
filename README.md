@@ -1,5 +1,7 @@
 # NecTrader
 
+**[Download the NecTrader APK](https://github.com/DEDONFXOFFICIAL/nectrader/releases/download/v1.0.11-preview.1/NecTrader-1.0.11-arm64.apk)** · Android preview for Seeker and other ARM64 Android phones · [Release notes and checksum](https://github.com/DEDONFXOFFICIAL/nectrader/releases/tag/v1.0.11-preview.1)
+
 **Follow the community.** NecTrader shows where a Solana token's community moved in the last 30 days, then lets you follow them with a live Jupiter quote.
 
 Pick a token, or paste any mint. NecTrader samples the token's sells across 30 days and follows each seller for up to 30 days after the sale. It then tells you, in plain English, what they bought next:
@@ -50,13 +52,6 @@ NecTrader shows sampled evidence, not trade advice, and says so on screen:
 - **Migration picker:** shares count sellers' next buys, not dollars. The sample covers the largest trades of up to 25 sellers, and one address can be a bot or a router.
 - **Exit capacity and Flow Pressure:** based on sampled volume and live Jupiter quotes, not the full order book. Larger sells can fill worse than quoted.
 - **Quotes:** Jupiter quotes can change before you sign. Check the price impact and the minimum you receive.
-
-## Download the Android preview
-
-Install the signed ARM64 preview on Seeker. See the release page for the APK checksum and testing status.
-
-- [Download the NecTrader APK](https://github.com/DEDONFXOFFICIAL/nectrader/releases/download/v1.0.11-preview.1/NecTrader-1.0.11-arm64.apk)
-- [Android preview release notes](https://github.com/DEDONFXOFFICIAL/nectrader/releases/tag/v1.0.11-preview.1)
 
 ## Run locally
 

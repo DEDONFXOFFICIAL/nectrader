@@ -123,12 +123,13 @@ export async function getQuote(source: string, destination: string, amount: stri
 export type Fill = { mint: string; amount: string };
 export async function executeQuote(transaction: string, order: string) {
   try {
-    const result = await request<{ signature?: string; failed?: boolean; fill?: Fill }>('/api/swap', {
+    const result = await request<{ signature?: string; failed?: boolean; reason?: string; fill?: Fill }>('/api/swap', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'execute', transaction, order }),
     }, 40000);
     const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
-    if (result?.failed === true) return { status: 'failed' as const, signature };
+    const reason = typeof result?.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined;
+    if (result?.failed === true) return { status: 'failed' as const, signature, reason };
     const fill = result?.fill && typeof result.fill.mint === 'string' && validAddress(result.fill.mint)
       && typeof result.fill.amount === 'string' && decimal.test(result.fill.amount) ? result.fill : undefined;
     if (signature) return { status: 'complete' as const, signature, fill };

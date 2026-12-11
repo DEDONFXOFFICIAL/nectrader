@@ -1,6 +1,6 @@
 {
   "name": "nectrader",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "private": true,
   "main": "expo-router/entry",
   "description": "Solana wallet companion for NecFlow",

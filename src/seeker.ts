@@ -19,3 +19,11 @@ export async function prepareSolTransfer(_owner: string, _recipient: string, _am
 export async function sendSol(_transfer: { bytes: Uint8Array; minContextSlot: number }): Promise<string> {
   throw new Error('Open NecTrader on Seeker to send SOL.');
 }
+
+export function walletProblem(error: unknown) {
+  return error instanceof Error && error.message ? error.message : 'Could not approve the swap.';
+}
+
+export async function walletLost(_owner: string) {
+  return false;
+}

@@ -28,7 +28,7 @@ import { PositionBrief } from '../src/position';
 import { QrScanner } from '../src/qr-scanner';
 import { ResearchPanel } from '../src/research-panels';
 import { readScan } from '../src/scan';
-import { connectWallet, disconnectWallet, restoreWallet } from '../src/seeker';
+import { connectWallet, disconnectWallet, restoreWallet, walletProblem } from '../src/seeker';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
@@ -176,7 +176,7 @@ export default function PortfolioScreen() {
       if (code === 'cancelled' || code === 'authorization-declined' || code === 'request-declined') return;
       setNotice(Platform.OS !== 'android' ? 'Open NecTrader on Android to connect your wallet.' :
         code === 'no-wallet-found' ? 'Set up your Seeker wallet or install an Android Solana wallet that supports Mobile Wallet Adapter.' :
-          'Could not connect your wallet. Open it and try again.');
+          walletProblem(error) + ' Tap Connect wallet to try again.');
     } finally {
       connection.current = false;
       setConnecting(false);
@@ -208,11 +208,10 @@ export default function PortfolioScreen() {
           <View style={styles.shell}>
             <View style={[styles.brand, styles.entryBrand]} accessible accessibilityLabel="NecTrader"><Mark size={60} /><Text style={styles.wordmark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
             <Text style={styles.tagline}>Follow the community.</Text>
-            <Text style={[styles.muted, styles.center]}>See where the community moved in the last 30 days, then follow them with a live Jupiter quote.</Text>
             <Button title="Explore without a wallet" primary onPress={() => setGuest(true)} />
-            <Button title={connecting ? 'Connecting…' : 'Connect Wallet'} disabled={connecting} onPress={() => void connect()} />
-            <Button title="Scan a NecFlow QR code" onPress={() => setScanning(true)} />
-            <Text style={[styles.mini, styles.center]}>Research works without a wallet. Connect one only to trade: you approve every swap in your Solana wallet, and NecTrader never sees your keys.</Text>
+            <Button title={connecting ? 'Connecting…' : 'Connect wallet'} disabled={connecting} onPress={() => void connect()} />
+            <Button title="Scan QR code" onPress={() => setScanning(true)} />
+            <Text style={[styles.mini, styles.center]}>Research without a wallet. Connect only to follow.</Text>
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
@@ -333,7 +332,13 @@ export default function PortfolioScreen() {
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
           owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} destination={trade.destination} payWith={trade.payWith}
-          onClose={() => setTrade(undefined)} onSettled={receipt => {
+          onClose={() => setTrade(undefined)} onDisconnected={() => {
+            setTrade(undefined);
+            setOwner(undefined);
+            setGuest(true);
+            setHolds(undefined);
+            setNotice('Your wallet disconnected. Tap Connect wallet to continue.');
+          }} onSettled={receipt => {
             const amount = trade.presetAmount;
             if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {
               replay.record(trade.decisionId, receipt.mint, receipt.signature, receipt.amount, receipt.fill);

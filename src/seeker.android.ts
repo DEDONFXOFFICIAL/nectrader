@@ -13,24 +13,61 @@ function configure() {
   return configuration ??= Promise.resolve(SeekerConnect.configure({
     identity: { name: 'NecTrader', uri: 'https://necflow.vercel.app' },
     chain: 'solana:mainnet',
+    // Unlocking a wallet with a PIN or fingerprint can take a while; do not give up on it after 30 seconds.
+    associationTimeoutMs: 60_000,
   })).catch((error: unknown) => {
     configuration = undefined;
     throw error;
   });
 }
 
+// Wallets name mainnet a little differently (solana:mainnet, solana:mainnet-beta); any of them is fine.
+const mainnet = (chain?: string) => !chain || /^solana:mainnet/.test(chain);
+const codeOf = (error: unknown) => (error as { code?: string })?.code;
+// The wallet did not open or dropped the session: start the next attempt from a clean slate.
+const brokenSession = new Set(['association-failed', 'session-closed', 'wallet-error', 'not-configured']);
+
 export async function restoreWallet() {
   await configure();
   const authorization = await SeekerConnect.restore();
-  return authorization?.chain === 'solana:mainnet' ? authorization.accounts[0]?.address : undefined;
+  return authorization && mainnet(authorization.chain) ? authorization.accounts[0]?.address : undefined;
 }
 
 export async function connectWallet() {
   await configure();
-  const authorization = await SeekerConnect.connect();
-  const address = authorization.accounts[0]?.address;
-  if (!address || authorization.chain !== 'solana:mainnet') throw new Error('Select a Solana mainnet account.');
-  return address;
+  try {
+    const authorization = await SeekerConnect.connect();
+    const address = authorization.accounts[0]?.address;
+    if (!address || !mainnet(authorization.chain)) throw new Error('Select a Solana mainnet account in your wallet.');
+    return address;
+  } catch (error) {
+    // Forget a half-made connection, so the next tap opens the wallet again instead of reusing it.
+    if (!['cancelled', 'authorization-declined', 'request-declined'].includes(codeOf(error) ?? ''))
+      await SeekerConnect.disconnect().catch(() => {});
+    throw error;
+  }
+}
+
+/** A short, plain reason for a wallet failure. */
+export function walletProblem(error: unknown) {
+  const code = codeOf(error);
+  if (code === 'cancelled' || code === 'request-declined' || code === 'authorization-declined') return 'You declined in your wallet.';
+  if (code === 'association-failed') return 'Your wallet did not open in time. Tap again; NecTrader will reconnect.';
+  if (code === 'session-closed') return 'Your wallet closed before approving. Tap again.';
+  if (code === 'no-wallet-found') return 'Install a Solana wallet that supports Mobile Wallet Adapter, such as Phantom or Solflare.';
+  const message = error instanceof Error && error.message ? error.message : 'Could not approve the swap.';
+  return code === 'wallet-error' ? 'Your wallet said: ' + message : message;
+}
+
+/** Whether the wallet connection for this owner is gone and the app should ask to connect again. */
+export async function walletLost(owner: string) {
+  try {
+    await configure();
+    const authorization = await SeekerConnect.restore();
+    return !authorization || authorization.accounts[0]?.address !== owner;
+  } catch {
+    return true;
+  }
 }
 
 export async function disconnectWallet() {
@@ -41,9 +78,24 @@ export async function disconnectWallet() {
 async function walletFor(owner: string) {
   await configure();
   const authorization = await SeekerConnect.restore();
-  if (authorization?.chain !== 'solana:mainnet' || authorization.accounts[0]?.address !== owner)
+  if (!authorization || !mainnet(authorization.chain) || authorization.accounts[0]?.address !== owner)
     throw new Error('Reconnect your original wallet account to approve this transaction.');
   return authorization;
+}
+
+/** Signs in the wallet. If the saved session no longer opens the wallet, reconnect and sign in one wallet visit. */
+async function signWithWallet(owner: string, payload: Uint8Array) {
+  try {
+    return (await SeekerConnect.signTransactions([payload]))[0];
+  } catch (error) {
+    if (!brokenSession.has(codeOf(error) ?? '')) throw error;
+    await SeekerConnect.disconnect().catch(() => {});
+    const [[signed]] = await SeekerConnect.transact([{ method: 'signTransactions', payloads: [payload] }]);
+    const again = await SeekerConnect.restore();
+    if (again?.accounts[0]?.address !== owner)
+      throw new Error('Your wallet signed with a different account. Switch back to ' + owner.slice(0, 4) + '…' + owner.slice(-4) + ' and try again.');
+    return signed;
+  }
 }
 
 export async function signWalletSwap(owner: string, encoded: string) {
@@ -58,7 +110,7 @@ export async function signWalletSwap(owner: string, encoded: string) {
   if (!Object.hasOwn(before.signatures, signer) || before.signatures[signer] !== null)
     throw new Error('The swap does not request approval from your connected account.');
 
-  const [signed] = await SeekerConnect.signTransactions([new Uint8Array(bytes)]);
+  const signed = await signWithWallet(owner, new Uint8Array(bytes));
   if (!signed) throw new Error('The wallet did not return a signed swap.');
   const after = decoder.decode(signed);
   const signature = after.signatures[signer];
@@ -66,7 +118,7 @@ export async function signWalletSwap(owner: string, encoded: string) {
     Boolean(second && first.length === second.length && Array.from(first).every((byte, index) => byte === second[index]));
   if (!signature?.some(byte => byte !== 0) || !sameBytes(before.messageBytes, after.messageBytes) ||
       Object.entries(before.signatures).some(([key, original]) => original && !sameBytes(original, after.signatures[address(key)])))
-    throw new Error('The wallet returned a swap that differs from the reviewed quote.');
+    throw new Error('Your wallet changed the swap before signing, so NecTrader did not send it. Tap again for a fresh quote.');
   return getBase64Decoder().decode(signed);
 }
 
