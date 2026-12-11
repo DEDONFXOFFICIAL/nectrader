@@ -2,14 +2,14 @@
   "expo": {
     "name": "NecTrader",
     "slug": "nectrader",
-    "version": "1.0.13",
+    "version": "1.0.14",
     "orientation": "portrait",
     "scheme": "nektrader",
     "userInterfaceStyle": "dark",
     "icon": "./assets/nek-mark.png",
     "android": {
       "package": "com.necflow.nektrader",
-      "versionCode": 14,
+      "versionCode": 15,
       "adaptiveIcon": {
         "foregroundImage": "./assets/nek-mark.png",
         "backgroundColor": "#121214"
@@ -50,7 +50,8 @@
         {
           "color": "#FFDA4D"
         }
-      ]
+      ],
+      "expo-status-bar"
     ]
   }
 }

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as BackgroundTask from 'expo-background-task';
-import * as Notifications from 'expo-notifications';
-import * as TaskManager from 'expo-task-manager';
+import type * as BackgroundTaskModule from 'expo-background-task';
+import type * as NotificationsModule from 'expo-notifications';
+import type * as TaskManagerModule from 'expo-task-manager';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { request, validAddress } from './data';
@@ -25,9 +25,23 @@ export const maxWatches = 6;
 // Foreground checks; the background task runs on Android's own schedule (at least every 30 minutes).
 const foregroundEvery = 10 * 60_000;
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
-});
+type Natives = { Notifications: typeof NotificationsModule; BackgroundTask: typeof BackgroundTaskModule; TaskManager: typeof TaskManagerModule };
+let natives: Natives | null | undefined;
+/** The notification and background modules, loaded on first use. If a phone cannot load them,
+ * NecTrader still opens and works; only watch alerts are off. */
+function native(): Natives | null {
+  if (natives !== undefined) return natives;
+  try {
+    natives = {
+      Notifications: require('expo-notifications') as typeof NotificationsModule,
+      BackgroundTask: require('expo-background-task') as typeof BackgroundTaskModule,
+      TaskManager: require('expo-task-manager') as typeof TaskManagerModule,
+    };
+  } catch {
+    natives = null;
+  }
+  return natives;
+}
 
 export async function readWatches(): Promise<Watch[]> {
   try {
@@ -48,6 +62,8 @@ function getReport(mint: string) {
 
 /** Asks once for permission to notify, and sets up the Android channel. */
 export async function allowNotifications() {
+  const Notifications = native()?.Notifications;
+  if (!Notifications) return false;
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(channel, {
       name: 'Watched communities', description: 'When a watched community moves into a new token',
@@ -62,6 +78,8 @@ export async function allowNotifications() {
 
 async function startBackgroundChecks() {
   try {
+    const { TaskManager, BackgroundTask } = native() ?? {};
+    if (!TaskManager || !BackgroundTask) return;
     if (await TaskManager.isTaskRegisteredAsync(taskName)) return;
     await BackgroundTask.registerTaskAsync(taskName, { minimumInterval: 30 });
   } catch {
@@ -87,7 +105,7 @@ export async function checkWatches(): Promise<Watch[]> {
     const symbol = first.symbol ?? first.mint.slice(0, 4) + '…';
     watch.latest = { mint: first.mint, symbol, at: Date.now() };
     const more = fresh.length > 1 ? ` and ${fresh.length - 1} more` : '';
-    await Notifications.scheduleNotificationAsync({
+    await native()?.Notifications.scheduleNotificationAsync({
       content: {
         title: `${watch.symbol} community → ${symbol}`,
         body: `Sellers of ${watch.symbol} moved into ${symbol}${more}.`,
@@ -100,14 +118,23 @@ export async function checkWatches(): Promise<Watch[]> {
   return rows;
 }
 
-TaskManager.defineTask(taskName, async () => {
-  try {
-    await checkWatches();
-    return BackgroundTask.BackgroundTaskResult.Success;
-  } catch {
-    return BackgroundTask.BackgroundTaskResult.Failed;
-  }
-});
+// Set up once when this file loads: how alerts show while the app is open, and the background check.
+try {
+  const modules = native();
+  modules?.Notifications.setNotificationHandler({
+    handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  });
+  modules?.TaskManager.defineTask(taskName, async () => {
+    try {
+      await checkWatches();
+      return modules.BackgroundTask.BackgroundTaskResult.Success;
+    } catch {
+      return modules.BackgroundTask.BackgroundTaskResult.Failed;
+    }
+  });
+} catch {
+  // Alerts stay off on this phone; the rest of NecTrader is unaffected.
+}
 
 /** The phone's watchlist, with foreground checks while NecTrader is open. */
 export function useWatches(onOpen: (mint: string) => void) {
@@ -129,15 +156,21 @@ export function useWatches(onOpen: (mint: string) => void) {
     const timer = setInterval(check, foregroundEvery);
     const state = AppState.addEventListener('change', next => { if (next === 'active') check(); });
     // Tapping a notification opens the watched token.
-    const tapped = Notifications.addNotificationResponseReceivedListener(response => {
-      const mint = response.notification.request.content.data?.mint;
-      if (typeof mint === 'string' && validAddress(mint)) onOpen(mint);
-    });
-    void Notifications.getLastNotificationResponseAsync().then(response => {
-      const mint = response?.notification.request.content.data?.mint;
-      if (active && typeof mint === 'string' && validAddress(mint)) onOpen(mint);
-    }).catch(() => {});
-    return () => { active = false; clearInterval(timer); state.remove(); tapped.remove(); };
+    let tapped: { remove: () => void } | undefined;
+    try {
+      const Notifications = native()?.Notifications;
+      tapped = Notifications?.addNotificationResponseReceivedListener(response => {
+        const mint = response.notification.request.content.data?.mint;
+        if (typeof mint === 'string' && validAddress(mint)) onOpen(mint);
+      });
+      void Notifications?.getLastNotificationResponseAsync().then(response => {
+        const mint = response?.notification.request.content.data?.mint;
+        if (active && typeof mint === 'string' && validAddress(mint)) onOpen(mint);
+      }).catch(() => {});
+    } catch {
+      // No notification taps on this phone.
+    }
+    return () => { active = false; clearInterval(timer); state.remove(); tapped?.remove(); };
     // onOpen is read once; the app passes a stable handler.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -161,7 +194,7 @@ export function useWatches(onOpen: (mint: string) => void) {
     const rows = (await readWatches()).filter(row => row.mint !== mint);
     await writeWatches(rows);
     setWatches(rows);
-    if (!rows.length) await BackgroundTask.unregisterTaskAsync(taskName).catch(() => {});
+    if (!rows.length) await native()?.BackgroundTask.unregisterTaskAsync(taskName).catch(() => {});
   }, []);
 
   return { watches, add, remove };
