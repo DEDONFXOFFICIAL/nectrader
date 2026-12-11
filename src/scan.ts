@@ -2,6 +2,7 @@ import { validAddress } from './data';
 
 export type ScanTarget =
   | { kind: 'follow'; from?: string; to: string }
+  | { kind: 'watch'; from: string; to?: string }
   | { kind: 'token'; mint: string };
 
 const necflowHosts = ['necflow.vercel.app', 'www.necflow.vercel.app'];
@@ -43,6 +44,7 @@ export function readScan(raw: string): ScanTarget | undefined {
   if (appLink || path.replace(/\/$/, '') === '/follow') {
     const to = mint(params.to);
     const from = mint(params.from);
+    if (params.watch === '1' && (from ?? to)) return { kind: 'watch', from: (from ?? to)!, to: from ? to : undefined };
     if (to) return { kind: 'follow', from, to };
     return from ? { kind: 'token', mint: from } : undefined;
   }

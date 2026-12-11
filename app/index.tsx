@@ -29,6 +29,8 @@ import { QrScanner } from '../src/qr-scanner';
 import { ResearchPanel } from '../src/research-panels';
 import { readScan } from '../src/scan';
 import { connectWallet, disconnectWallet, restoreWallet, walletProblem } from '../src/seeker';
+import { useWatches } from '../src/watch';
+import { WatchList } from '../src/watch-list';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
@@ -85,7 +87,26 @@ export default function PortfolioScreen() {
 
   // A NecFlow follow code (scanned in the app, or opened as nektrader://follow?from=&to=) shows that token's community,
   // then follows into the destination once a wallet is connected.
-  const link = useLocalSearchParams<{ from?: string; to?: string }>();
+  const link = useLocalSearchParams<{ from?: string; to?: string; watch?: string }>();
+  const openWatched = useRef<(mint: string) => void>(() => {});
+  const watchlist = useWatches(mint => openWatched.current(mint));
+  const [watchMessage, setWatchMessage] = useState('');
+  // A NecFlow watch code: save the community on this phone and show it.
+  const startWatch = useCallback((from: string, to?: string) => {
+    setGuest(true);
+    setSection('Migrate');
+    setPosition(undefined);
+    setTrade(undefined);
+    setMigrateMint(from);
+    setWatchMessage('Saving the watch…');
+    const controller = new AbortController();
+    void findToken(from, controller.signal)
+      .then(async token => {
+        const target = to ? await findToken(to, controller.signal).catch(() => undefined) : undefined;
+        setWatchMessage(await watchlist.add(token, target && { mint: target.mint, symbol: target.symbol }));
+      })
+      .catch(() => setWatchMessage('The token from that QR code could not be found.'));
+  }, [watchlist.add]);
   const [pendingFollow, setPendingFollow] = useState<{ from?: string; to: Asset }>();
   const [scanning, setScanning] = useState(false);
   const lookup = useRef<AbortController | null>(null);
@@ -108,14 +129,16 @@ export default function PortfolioScreen() {
   useEffect(() => {
     const from = typeof link.from === 'string' && validAddress(link.from) ? link.from : undefined;
     const to = typeof link.to === 'string' && validAddress(link.to) ? link.to : undefined;
+    if (link.watch === '1' && (from ?? to)) { startWatch((from ?? to)!, from ? to : undefined); return; }
     startFollow(from, to);
     return () => lookup.current?.abort();
-  }, [link.from, link.to, startFollow]);
+  }, [link.from, link.to, link.watch, startFollow, startWatch]);
   function scanned(data: string) {
     const target = readScan(data);
     if (!target) return 'This is not a NecFlow follow code or a Solana token address.';
     setScanning(false);
-    if (target.kind === 'follow') startFollow(target.from, target.to);
+    if (target.kind === 'watch') startWatch(target.from, target.to);
+    else if (target.kind === 'follow') startFollow(target.from, target.to);
     else startFollow(target.mint);
   }
   useEffect(() => {
@@ -135,6 +158,11 @@ export default function PortfolioScreen() {
     setSection('Migrate');
     setPosition(undefined);
   }
+  openWatched.current = mint => {
+    if (!owner) setGuest(true);
+    setTrade(undefined);
+    openPicker(mint);
+  };
 
   // Held token: swap it straight into the destination. Not held: buy the destination with SOL.
   // Migrate into the chosen destination, paying with the token being read if held, otherwise SOL; any holding can be picked instead.
@@ -264,6 +292,8 @@ export default function PortfolioScreen() {
                 </Pressable>
               ))}
             </View>}
+            {(section === 'Migrate' || !owner) && <WatchList watches={watchlist.watches} message={watchMessage}
+              onOpen={mint => openWatched.current(mint)} onRemove={mint => { setWatchMessage(''); void watchlist.remove(mint); }} />}
             {section === 'Migrate' || !owner ? (
               <MigrationPicker holdings={assets} mint={migrateMint} onMint={setMigrateMint} connected={Boolean(owner)}
                 onConnect={() => void connect()} onQuote={quoteMigration} />

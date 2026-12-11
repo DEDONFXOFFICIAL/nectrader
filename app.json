@@ -2,14 +2,14 @@
   "expo": {
     "name": "NecTrader",
     "slug": "nectrader",
-    "version": "1.0.12",
+    "version": "1.0.13",
     "orientation": "portrait",
     "scheme": "nektrader",
     "userInterfaceStyle": "dark",
     "icon": "./assets/nek-mark.png",
     "android": {
       "package": "com.necflow.nektrader",
-      "versionCode": 13,
+      "versionCode": 14,
       "adaptiveIcon": {
         "foregroundImage": "./assets/nek-mark.png",
         "backgroundColor": "#121214"
@@ -42,6 +42,13 @@
           "cameraPermission": "NecTrader uses the camera to scan NecFlow follow codes and Solana addresses.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#FFDA4D"
         }
       ]
     ]
