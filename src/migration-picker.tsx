@@ -120,7 +120,7 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
   const followed = report?.rows.filter(row => row.count >= 2) ?? [];
   const singles = report?.rows.filter(row => row.count < 2) ?? [];
   const names = (followed.length ? followed : singles).slice(0, 3).map(row => row.symbol);
-  const sellerShare = (row: Destination) => `${percent.format(row.share)} of the sellers who bought again`;
+  const sellerShare = (row: Destination) => `${percent.format(row.share)} of the members who moved on`;
   const waiting = report?.followed != null && report.bought != null ? Math.max(0, report.followed - report.bought) : 0;
   const window = report?.sampleDays && report.sampleDays < 30 ? `since launch ${report.sampleDays} ${report.sampleDays === 1 ? 'day' : 'days'} ago` : 'over the last 30 days';
 
@@ -154,16 +154,16 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
       <View style={styles.row}><Icon token={{ mint: active, logo: token?.logo }} /><Text style={styles.heading}>{symbol}</Text>
         {report.heat != null && <Text style={styles.tag}>{percent.format(report.heat)} rotated</Text>}</View>
       <Text style={styles.headline}>{followed.length ? `${symbol}'s community moved most into ${list.format(names)}.`
-        : singles.length ? `No token drew more than one ${symbol} seller yet. The largest single moves went into ${list.format(names)}.`
-          : report.reason ?? `No later buys of other tokens were found among sampled ${symbol} sellers ${window}.`}</Text>
+        : singles.length ? `No token drew more than one ${symbol} member yet. The largest single moves went into ${list.format(names)}.`
+          : report.reason ?? `No later buys of other tokens were found among ${symbol} members who sold ${window}.`}</Text>
       {report.followed != null && <Text style={styles.copy}>
-        We followed {report.followed} sellers {window}, for up to {report.followDays ?? 30} days after each sale: {list.format([
+        We followed {report.followed} members who sold {window}, for up to {report.followDays ?? 30} days after each sale: {list.format([
           `${report.rows.reduce((sum, row) => sum + row.count, 0)} moved into other tokens`,
           `${report.parked} bought SOL or stablecoins`, ...(waiting ? [`${waiting} have not bought anything yet`] : [])])}.</Text>}
       {report.payouts.length > 0 && <View style={styles.payouts}>
         <Text style={styles.label}>Paid at the sale</Text>
         {report.payouts.filter(row => row.share >= 0.01).map(row => <View key={row.mint ?? row.label} style={styles.row}><Icon token={row} size={18} />
-          <Text style={styles.copy}>{row.label} · {percent.format(row.share)} of sellers</Text></View>)}
+          <Text style={styles.copy}>{row.label} · {percent.format(row.share)} of members</Text></View>)}
       </View>}
       <Pressable accessibilityRole="button" accessibilityHint="Choose where to follow, from where this community went" onPress={() => setChoosing(true)}
         style={styles.primary}><Text style={styles.primaryText}>Follow</Text></Pressable>
@@ -182,18 +182,18 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
     </View>)}
     {singles.length > 0 && <View style={styles.singles}>
       <Text accessibilityRole="header" style={styles.section}>Single moves</Text>
-      <Text style={styles.copy}>One seller each. One wallet is a lead, not a trend.</Text>
+      <Text style={styles.copy}>One member each. One wallet is a lead, not a trend.</Text>
       {singles.map(row => <Pressable key={row.mint} accessibilityRole="button" accessibilityLabel={`Follow into ${row.symbol}`}
         onPress={() => migrateInto(row)} style={({ pressed }) => [styles.single, pressed && styles.dim]}>
         <Icon token={row} size={24} />
         <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text></View>
-        <Text style={styles.copy}>1 seller</Text>
+        <Text style={styles.copy}>1 member</Text>
       </Pressable>)}
     </View>}
 
     {report && <View style={styles.risk}>
       <Text style={styles.label}>Risk and evidence</Text>
-      <Text style={styles.copy}>Sampled evidence, not a recommendation. Based on the largest trades of {report.reviewed} of {report.sellers} sellers {window}; one address can be a bot or a router. Destinations rank by how many sellers moved in.</Text>
+      <Text style={styles.copy}>Sampled evidence, not a recommendation. Based on the largest trades of {report.reviewed} of {report.sellers} members who sold {window}; one address can be a bot or a router. Destinations rank by how many members moved in.</Text>
       <Text style={styles.copy}>Quotes come live from Jupiter and can change before you sign. Check price impact and the minimum you receive.</Text>
     </View>}
     {choosing && report && <Modal transparent animationType="fade" visible onRequestClose={() => setChoosing(false)}>
@@ -206,13 +206,13 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
             {[solAsset, usdcAsset].map(row => <Pressable key={row.mint} accessibilityRole="button" onPress={() => migrateInto(row)} style={({ pressed }) => [styles.choice, pressed && styles.dim]}>
               <Icon token={row} size={32} />
               <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text>
-                <Text style={styles.copy}>{report.parked ? `${report.parked} ${report.parked === 1 ? 'seller' : 'sellers'} parked in SOL or stablecoins` : 'Step out and wait'}</Text></View>
+                <Text style={styles.copy}>{report.parked ? `${report.parked} ${report.parked === 1 ? 'member' : 'members'} parked in SOL or stablecoins` : 'Step out and wait'}</Text></View>
             </Pressable>)}
             {report.rows.length > 0 && <Text style={styles.label}>Where the community went</Text>}
             {[...followed, ...singles].map(row => <Pressable key={row.mint} accessibilityRole="button" onPress={() => migrateInto(row)} style={({ pressed }) => [styles.choice, pressed && styles.dim]}>
               <Icon token={row} size={32} />
               <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text>
-                <Text style={styles.copy}>{row.count} {row.count === 1 ? 'seller' : 'sellers'} moved here</Text></View>
+                <Text style={styles.copy}>{row.count} {row.count === 1 ? 'member' : 'members'} moved here</Text></View>
             </Pressable>)}
           </ScrollView>
           {!connected && <Text style={styles.copy}>Picking a destination asks your Seeker or Solana wallet to connect first.</Text>}

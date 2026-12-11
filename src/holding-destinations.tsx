@@ -52,7 +52,7 @@ export function HoldingDestinations({ mode, asset, selected, onSelect, disabled 
   const displayed = selected ? [selected] : rows;
 
   return <View style={styles.section}>
-    <Text accessibilityRole="header" style={styles.label}>{mode === 'stables' ? 'Choose a stablecoin' : 'Where sampled sellers went'}</Text>
+    <Text accessibilityRole="header" style={styles.label}>{mode === 'stables' ? 'Choose a stablecoin' : 'Where members went'}</Text>
     {mode === 'stables' ? <>
       <Text style={styles.copy}>CoinGecko-listed stablecoins on Solana. Jupiter checks your selected pair when you request a quote.</Text>
       {!selected && loaded && <TextInput accessibilityLabel="Search stablecoins" value={search} onChangeText={setSearch}
@@ -60,14 +60,14 @@ export function HoldingDestinations({ mode, asset, selected, onSelect, disabled 
         autoCapitalize="none" editable={!disabled} style={styles.input} />}
     </> : <>
       {report?.pool && <Text style={styles.copy}>{report.pool.name} · {report.sampleTrades} sampled sell trades</Text>}
-      {report && <Text style={styles.copy}>Reviewed {report.reviewed} of {report.sellers} sampled sellers. {report.history} had usable wallet history.</Text>}
+      {report && <Text style={styles.copy}>Reviewed {report.reviewed} of {report.sellers} members who sold. {report.history} had usable wallet history.</Text>}
       {report?.span && <Text style={styles.copy}>{date.format(report.span.first)} to {date.format(report.span.last)} UTC.</Text>}
       {!!report?.purchases && <Text style={styles.copy}>Share of {report.purchases} observed first later buys {report.followDays
         ? `up to ${report.followDays} days after a sale` : `within ${report.hours} hours of a sale`}.</Text>}
       {!!report?.rows.length && <Text style={styles.copy}>The chart lists non-stablecoin destinations. Paths follow activity by address.</Text>}
       {report?.sources.includes('Helius') && <Text style={styles.copy}>Helius supplied some wallet history.</Text>}
     </>}
-    {!loaded && !error && <Text accessibilityLiveRegion="polite" style={styles.copy}>{mode === 'stables' ? 'Loading Solana stablecoins…' : 'Tracing recent sellers…'}</Text>}
+    {!loaded && !error && <Text accessibilityLiveRegion="polite" style={styles.copy}>{mode === 'stables' ? 'Loading Solana stablecoins…' : 'Tracing where members went…'}</Text>}
     {error ? <>
       <Text accessibilityLiveRegion="polite" style={styles.copy}>{error}</Text>
       <Pressable accessibilityRole="button" onPress={() => { setError(''); setRetry(value => value + 1); }} style={styles.row}>

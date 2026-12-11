@@ -79,7 +79,7 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
     try {
       const transfer = await prepareSolTransfer(owner, review.recipient, review.amount);
       requestedApproval = true;
-      const result = await sendSol(transfer);
+      const result = await sendSol(owner, transfer);
       setSignature(result);
       onSent();
     } catch (error) {

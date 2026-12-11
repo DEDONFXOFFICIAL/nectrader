@@ -16,7 +16,7 @@ export async function prepareSolTransfer(_owner: string, _recipient: string, _am
   throw new Error('Open NecTrader on Seeker to send SOL.');
 }
 
-export async function sendSol(_transfer: { bytes: Uint8Array; minContextSlot: number }): Promise<string> {
+export async function sendSol(_owner: string, _transfer: { bytes: Uint8Array; minContextSlot: number }): Promise<string> {
   throw new Error('Open NecTrader on Seeker to send SOL.');
 }
 

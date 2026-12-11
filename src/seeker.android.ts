@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SeekerConnect } from '@solana-mobile/seeker-connect-react-native';
 import { getTransferSolInstruction } from '@solana-program/system';
 import {
@@ -83,19 +84,36 @@ async function walletFor(owner: string) {
   return authorization;
 }
 
-/** Signs in the wallet. If the saved session no longer opens the wallet, reconnect and sign in one wallet visit. */
-async function signWithWallet(owner: string, payload: Uint8Array) {
-  try {
-    return (await SeekerConnect.signTransactions([payload]))[0];
-  } catch (error) {
-    if (!brokenSession.has(codeOf(error) ?? '')) throw error;
-    await SeekerConnect.disconnect().catch(() => {});
-    const [[signed]] = await SeekerConnect.transact([{ method: 'signTransactions', payloads: [payload] }]);
-    const again = await SeekerConnect.restore();
-    if (again?.accounts[0]?.address !== owner)
-      throw new Error('Your wallet signed with a different account. Switch back to ' + owner.slice(0, 4) + '…' + owner.slice(-4) + ' and try again.');
-    return signed;
+// Some wallets (Phantom) refuse to re-approve a saved connection from an app they have not verified,
+// while they accept a fresh one. Once that happens, connect fresh in the same visit as each approval.
+const freshKey = 'nectrader:wallet:fresh-session';
+let fresh: boolean | undefined;
+const needsFresh = async () => fresh ??= (await AsyncStorage.getItem(freshKey).catch(() => null)) === '1';
+const rememberFresh = () => { fresh = true; void AsyncStorage.setItem(freshKey, '1').catch(() => {}); };
+const refused = (error: unknown) => brokenSession.has(codeOf(error) ?? '') || codeOf(error) === 'authorization-declined';
+
+/** Runs one wallet request. If the saved session is refused or broken, reconnect and ask again in one wallet visit. */
+async function inWallet<T>(owner: string, request: () => Promise<T>, freshRequest: () => Promise<T>) {
+  if (!(await needsFresh())) {
+    try {
+      return await request();
+    } catch (error) {
+      if (!refused(error)) throw error;
+      if (codeOf(error) === 'authorization-declined') rememberFresh();
+    }
   }
+  await SeekerConnect.disconnect().catch(() => {});
+  const result = await freshRequest();
+  const again = await SeekerConnect.restore();
+  if (again?.accounts[0]?.address !== owner)
+    throw new Error('Your wallet signed with a different account. Switch back to ' + owner.slice(0, 4) + '…' + owner.slice(-4) + ' and try again.');
+  return result;
+}
+
+function signWithWallet(owner: string, payload: Uint8Array) {
+  return inWallet(owner,
+    async () => (await SeekerConnect.signTransactions([payload]))[0],
+    async () => (await SeekerConnect.transact([{ method: 'signTransactions', payloads: [payload] }]))[0][0]);
 }
 
 export async function signWalletSwap(owner: string, encoded: string) {
@@ -160,10 +178,11 @@ export async function prepareSolTransfer(owner: string, recipient: string, amoun
   }
 }
 
-export async function sendSol(transfer: { bytes: Uint8Array; minContextSlot: number }) {
-  const [signature] = await SeekerConnect.signAndSendTransactions([transfer.bytes], {
-    commitment: 'confirmed', minContextSlot: transfer.minContextSlot,
-  });
+export async function sendSol(owner: string, transfer: { bytes: Uint8Array; minContextSlot: number }) {
+  const options = { commitment: 'confirmed', minContextSlot: transfer.minContextSlot } as const;
+  const [signature] = await inWallet(owner,
+    () => SeekerConnect.signAndSendTransactions([transfer.bytes], options),
+    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [transfer.bytes], options }]))[0]);
   if (!signature || signature.length !== 64) throw new Error('The wallet returned no transaction signature.');
   return getBase58Decoder().decode(signature);
 }

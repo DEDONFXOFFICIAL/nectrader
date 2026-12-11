@@ -108,7 +108,7 @@ export async function checkWatches(): Promise<Watch[]> {
     await native()?.Notifications.scheduleNotificationAsync({
       content: {
         title: `${watch.symbol} community → ${symbol}`,
-        body: `Sellers of ${watch.symbol} moved into ${symbol}${more}.`,
+        body: `Members of the ${watch.symbol} community moved into ${symbol}${more}.`,
         data: { mint: watch.mint },
       },
       trigger: Platform.OS === 'android' ? { channelId: channel } : null,
