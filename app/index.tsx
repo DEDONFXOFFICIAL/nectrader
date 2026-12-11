@@ -98,7 +98,7 @@ export default function PortfolioScreen() {
     setPosition(undefined);
     setTrade(undefined);
     setMigrateMint(from);
-    setWatchMessage('Saving the watch…');
+    setWatchMessage('');
     const controller = new AbortController();
     void findToken(from, controller.signal)
       .then(async token => {

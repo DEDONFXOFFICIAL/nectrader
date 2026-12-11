@@ -28,8 +28,7 @@ export function WatchList({ watches, message, onOpen, onRemove }: {
               <View style={styles.grow}>
                 <Text style={styles.symbol}>{watch.symbol}</Text>
                 <Text numberOfLines={1} style={styles.note}>
-                  {watch.latest ? `New: ${watch.latest.symbol}, ${ago(watch.latest.at)}`
-                    : watch.checkedAt ? `No new destination yet · checked ${ago(watch.checkedAt)}` : 'Reading where its sellers go…'}
+                  {watch.latest ? `New: ${watch.latest.symbol} · ${ago(watch.latest.at)}` : watch.checkedAt ? 'No new token yet' : 'Checking…'}
                 </Text>
               </View>
             </Pressable>

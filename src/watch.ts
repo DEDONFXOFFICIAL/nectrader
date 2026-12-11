@@ -89,8 +89,8 @@ export async function checkWatches(): Promise<Watch[]> {
     const more = fresh.length > 1 ? ` and ${fresh.length - 1} more` : '';
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `${watch.symbol} community found a new token`,
-        body: `Sellers of ${watch.symbol} just moved into ${symbol}${more}. Tap to see where they went.`,
+        title: `${watch.symbol} community → ${symbol}`,
+        body: `Sellers of ${watch.symbol} moved into ${symbol}${more}.`,
         data: { mint: watch.mint },
       },
       trigger: Platform.OS === 'android' ? { channelId: channel } : null,
@@ -154,9 +154,7 @@ export function useWatches(onOpen: (mint: string) => void) {
     const allowed = await allowNotifications().catch(() => false);
     await startBackgroundChecks();
     void checkWatches().then(setWatches).catch(() => {});
-    return allowed
-      ? `Watching ${token.symbol}. You will get a notification when its community moves into a new token.`
-      : `Watching ${token.symbol}. Turn on notifications for NecTrader in Android settings to get alerts.`;
+    return allowed ? '' : 'Turn on notifications for NecTrader to get alerts.';
   }, []);
 
   const remove = useCallback(async (mint: string) => {
