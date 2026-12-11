@@ -4,9 +4,12 @@ import {
   Keyboard, Linking, Modal, Platform, Pressable, ScrollView,
   Share, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import ScanQrCode from 'lucide-react-native/icons/scan-qr-code';
 import QRCode from 'react-native-qrcode-svg';
 import { validAddress } from './data';
 import { KeyboardFrame } from './keyboard-frame';
+import { QrScanner } from './qr-scanner';
+import { readRecipient } from './scan';
 import { prepareSolTransfer, sendSol } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -38,6 +41,7 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
   const [input, setInput] = useState('');
   const [review, setReview] = useState<{ recipient: string; input: string; amount: bigint }>();
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const pending = useRef(false);
   const [notice, setNotice] = useState('');
   const [signature, setSignature] = useState('');
@@ -137,9 +141,15 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
             ) : (
               <>
                 <Text style={styles.label}>Recipient</Text>
-                <TextInput value={recipient} onChangeText={setRecipient} accessibilityLabel="Recipient Solana address"
-                  placeholder="Public Solana address" placeholderTextColor={colors.muted} autoCapitalize="none"
-                  autoCorrect={false} style={styles.input} />
+                <View style={styles.recipientRow}>
+                  <TextInput value={recipient} onChangeText={setRecipient} accessibilityLabel="Recipient Solana address"
+                    placeholder="Public Solana address" placeholderTextColor={colors.muted} autoCapitalize="none"
+                    autoCorrect={false} style={[styles.input, styles.recipientInput]} />
+                  {Platform.OS !== 'web' && <Pressable accessibilityRole="button" accessibilityLabel="Scan the recipient's QR code"
+                    style={styles.scanButton} onPress={() => { Keyboard.dismiss(); setScanning(true); }}>
+                    <ScanQrCode size={20} color={colors.text} />
+                  </Pressable>}
+                </View>
                 <Text style={styles.label}>Amount in SOL</Text>
                 <TextInput value={input} onChangeText={setInput} accessibilityLabel="Amount in SOL" keyboardType="decimal-pad"
                   placeholder="0.00" placeholderTextColor={colors.muted} maxLength={30} style={styles.input} />
@@ -153,6 +163,13 @@ export function WalletTransfer({ mode, owner, onClose, onSent }: {
           </ScrollView>
         </View>
       </KeyboardFrame>
+      {scanning && <QrScanner title="Scan recipient" hint="Point at a Solana wallet address or a solana: payment code."
+        onClose={() => setScanning(false)} onCode={data => {
+          const address = readRecipient(data);
+          if (!address) return 'That QR code is not a Solana wallet address.';
+          setRecipient(address);
+          setScanning(false);
+        }} />}
     </Modal>
   );
 }
@@ -169,6 +186,9 @@ const styles = StyleSheet.create({
   qr: { alignSelf: 'center', padding: 6, backgroundColor: '#FFF', borderRadius: 10 },
   amount: { color: colors.text, fontFamily: display, fontSize: 22, fontVariant: ['tabular-nums'] },
   input: { color: colors.text, minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 10, fontFamily: body, fontSize: 16 },
+  recipientRow: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
+  recipientInput: { flex: 1 },
+  scanButton: { width: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raised, borderColor: colors.line, borderWidth: 1 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   button: { minHeight: 46, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: colors.line, borderRadius: 10, backgroundColor: colors.raised },
   primary: { backgroundColor: colors.primary, borderColor: colors.primary },

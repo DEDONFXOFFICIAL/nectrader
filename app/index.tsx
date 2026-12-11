@@ -11,6 +11,7 @@ import ArrowUpFromLine from 'lucide-react-native/icons/arrow-up-from-line';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import LogOut from 'lucide-react-native/icons/log-out';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import ScanQrCode from 'lucide-react-native/icons/scan-qr-code';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,7 +25,9 @@ import type { HoldingAction } from '../src/holding-destinations';
 import { Intro, Mark } from '../src/intro';
 import { MigrationPicker, type PickerToken } from '../src/migration-picker';
 import { PositionBrief } from '../src/position';
+import { QrScanner } from '../src/qr-scanner';
 import { ResearchPanel } from '../src/research-panels';
+import { readScan } from '../src/scan';
 import { connectWallet, disconnectWallet, restoreWallet } from '../src/seeker';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
@@ -80,23 +83,41 @@ export default function PortfolioScreen() {
   const latestAlert = replay.decisions.find(item => item.status === 'new');
   const tabs = owner ? sections : (['Migrate'] as const);
 
-  // A NecFlow QR code opens nektrader://follow?from=&to=: show that token's community, then follow into the destination.
+  // A NecFlow follow code (scanned in the app, or opened as nektrader://follow?from=&to=) shows that token's community,
+  // then follows into the destination once a wallet is connected.
   const link = useLocalSearchParams<{ from?: string; to?: string }>();
   const [pendingFollow, setPendingFollow] = useState<{ from?: string; to: Asset }>();
-  useEffect(() => {
-    const from = typeof link.from === 'string' && validAddress(link.from) ? link.from : undefined;
-    const to = typeof link.to === 'string' && validAddress(link.to) ? link.to : undefined;
+  const [scanning, setScanning] = useState(false);
+  const lookup = useRef<AbortController | null>(null);
+  const startFollow = useCallback((from?: string, to?: string) => {
+    lookup.current?.abort();
+    lookup.current = null;
     if (!from && !to) return;
     setGuest(true);
     setSection('Migrate');
     setPosition(undefined);
+    setTrade(undefined);
+    setNotice('');
     if (from) setMigrateMint(from);
     if (!to) return;
     const controller = new AbortController();
-    void findToken(to, controller.signal).then(token => setPendingFollow({ from, to: token }))
+    lookup.current = controller;
+    void findToken(to, controller.signal).then(token => { if (!controller.signal.aborted) setPendingFollow({ from, to: token }); })
       .catch(() => { if (!controller.signal.aborted) setNotice('The token from that QR code could not be found.'); });
-    return () => controller.abort();
-  }, [link.from, link.to]);
+  }, []);
+  useEffect(() => {
+    const from = typeof link.from === 'string' && validAddress(link.from) ? link.from : undefined;
+    const to = typeof link.to === 'string' && validAddress(link.to) ? link.to : undefined;
+    startFollow(from, to);
+    return () => lookup.current?.abort();
+  }, [link.from, link.to, startFollow]);
+  function scanned(data: string) {
+    const target = readScan(data);
+    if (!target) return 'This is not a NecFlow follow code or a Solana token address.';
+    setScanning(false);
+    if (target.kind === 'follow') startFollow(target.from, target.to);
+    else startFollow(target.mint);
+  }
   useEffect(() => {
     if (!pendingFollow) return;
     if (!owner) { void connect(); return; }
@@ -190,6 +211,7 @@ export default function PortfolioScreen() {
             <Text style={[styles.muted, styles.center]}>See where the community moved in the last 30 days, then follow them with a live Jupiter quote.</Text>
             <Button title="Explore without a wallet" primary onPress={() => setGuest(true)} />
             <Button title={connecting ? 'Connecting…' : 'Connect Wallet'} disabled={connecting} onPress={() => void connect()} />
+            <Button title="Scan a NecFlow QR code" onPress={() => setScanning(true)} />
             <Text style={[styles.mini, styles.center]}>Research works without a wallet. Connect one only to trade: you approve every swap in your Solana wallet, and NecTrader never sees your keys.</Text>
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null}
           </View>
@@ -199,9 +221,17 @@ export default function PortfolioScreen() {
           <View style={styles.shell}>
             <View style={styles.header}>
               <View style={styles.brand} accessible accessibilityLabel="NecTrader"><Mark size={34} /><Text style={styles.headerMark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
-              {!owner ? <Pressable accessibilityRole="button" disabled={connecting} onPress={() => void connect()} style={[styles.button, styles.primary]}>
-                <Text style={[styles.buttonText, styles.primaryText]}>{connecting ? 'Connecting…' : 'Connect wallet'}</Text>
-              </Pressable> : <View style={styles.headerIcons}>
+              {!owner ? <View style={styles.headerIcons}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Scan a NecFlow QR code" style={styles.iconButton} onPress={() => setScanning(true)}>
+                  <ScanQrCode size={18} color={colors.text} />
+                </Pressable>
+                <Pressable accessibilityRole="button" disabled={connecting} onPress={() => void connect()} style={[styles.button, styles.primary]}>
+                  <Text style={[styles.buttonText, styles.primaryText]}>{connecting ? 'Connecting…' : 'Connect wallet'}</Text>
+                </Pressable>
+              </View> : <View style={styles.headerIcons}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Scan a NecFlow QR code" style={styles.iconButton} onPress={() => setScanning(true)}>
+                  <ScanQrCode size={18} color={colors.text} />
+                </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel="Refresh wallet balances" style={styles.iconButton}
                   onPress={() => setRefresh(value => value + 1)}>
                   <RefreshCw size={18} color={colors.text} />
@@ -319,6 +349,8 @@ export default function PortfolioScreen() {
         <WalletTransfer key={transfer} mode={transfer} owner={owner} onClose={() => setTransfer(undefined)}
           onSent={() => setRefresh(value => value + 1)} />
       )}
+      {scanning && <QrScanner title="Scan to follow" hint="Point at a Follow code on NecFlow, or at any Solana token address."
+        onCode={scanned} onClose={() => setScanning(false)} />}
     </SafeAreaView>
   );
 }
