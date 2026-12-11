@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { findToken, request, solAsset, usd, solMint, tokenIcon, usdcAsset, usdcMint, validAddress, type Asset } from './data';
+import { findToken, request, solAsset, solMint, tokenIcon, usdcAsset, usdcMint, validAddress, type Asset } from './data';
 import { body, colors, display, strong } from './theme';
 
 export type PickerToken = Pick<Asset, 'mint' | 'symbol' | 'name' | 'logo'>;
@@ -120,7 +120,7 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
   const followed = report?.rows.filter(row => row.count >= 2) ?? [];
   const singles = report?.rows.filter(row => row.count < 2) ?? [];
   const names = (followed.length ? followed : singles).slice(0, 3).map(row => row.symbol);
-  const moneyShare = (row: Destination) => row.valueShare ? `${percent.format(row.valueShare)} of the money that moved into tokens` : null;
+  const sellerShare = (row: Destination) => `${percent.format(row.share)} of the sellers who bought again`;
   const waiting = report?.followed != null && report.bought != null ? Math.max(0, report.followed - report.bought) : 0;
   const window = report?.sampleDays && report.sampleDays < 30 ? `since launch ${report.sampleDays} ${report.sampleDays === 1 ? 'day' : 'days'} ago` : 'over the last 30 days';
 
@@ -163,7 +163,7 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
       {report.payouts.length > 0 && <View style={styles.payouts}>
         <Text style={styles.label}>Paid at the sale</Text>
         {report.payouts.filter(row => row.share >= 0.01).map(row => <View key={row.mint ?? row.label} style={styles.row}><Icon token={row} size={18} />
-          <Text style={styles.copy}>{row.label} {percent.format(row.share)}</Text></View>)}
+          <Text style={styles.copy}>{row.label} · {percent.format(row.share)} of sellers</Text></View>)}
       </View>}
       <Pressable accessibilityRole="button" accessibilityHint="Choose where to follow, from where this community went" onPress={() => setChoosing(true)}
         style={styles.primary}><Text style={styles.primaryText}>Follow</Text></Pressable>
@@ -173,8 +173,8 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
     {followed.map(row => <View key={row.mint} style={styles.destination}>
       <View style={styles.row}><Icon token={row} /><View style={styles.grow}><Text style={styles.label}>{row.symbol}</Text>
         <Text numberOfLines={1} style={styles.copy}>{row.name}</Text></View><Text style={styles.share}>{row.count} sellers</Text></View>
-      <View accessible={false} style={styles.track}><View style={[styles.bar, { width: `${(row.valueShare ?? row.share) * 100}%` }]} /></View>
-      <Text style={styles.copy}>{[moneyShare(row), row.usd ? `${usd.format(row.usd)} bought` : null,
+      <View accessible={false} style={styles.track}><View style={[styles.bar, { width: `${row.share * 100}%` }]} /></View>
+      <Text style={styles.copy}>{[sellerShare(row),
         row.typicalDays != null ? `typically ${days(row.typicalDays)}` : null].filter(Boolean).join(' · ')}.
         {row.paths[0] ? ` Paid with ${row.paths[0].paidWith.label}.` : ''}</Text>
       <Pressable accessibilityRole="button" onPress={() => migrateInto(row)} style={[styles.small, styles.row]}>
@@ -182,18 +182,18 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
     </View>)}
     {singles.length > 0 && <View style={styles.singles}>
       <Text accessibilityRole="header" style={styles.section}>Single moves</Text>
-      <Text style={styles.copy}>One seller each, largest first. One wallet is a lead, not a trend.</Text>
+      <Text style={styles.copy}>One seller each. One wallet is a lead, not a trend.</Text>
       {singles.map(row => <Pressable key={row.mint} accessibilityRole="button" accessibilityLabel={`Follow into ${row.symbol}`}
         onPress={() => migrateInto(row)} style={({ pressed }) => [styles.single, pressed && styles.dim]}>
         <Icon token={row} size={24} />
         <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text></View>
-        <Text style={styles.copy}>{row.usd ? usd.format(row.usd) : '1 seller'}</Text>
+        <Text style={styles.copy}>1 seller</Text>
       </Pressable>)}
     </View>}
 
     {report && <View style={styles.risk}>
       <Text style={styles.label}>Risk and evidence</Text>
-      <Text style={styles.copy}>Sampled evidence, not a recommendation. Based on the largest trades of {report.reviewed} of {report.sellers} sellers {window}; one address can be a bot or a router. Destinations rank by how many sellers moved in, then by money.</Text>
+      <Text style={styles.copy}>Sampled evidence, not a recommendation. Based on the largest trades of {report.reviewed} of {report.sellers} sellers {window}; one address can be a bot or a router. Destinations rank by how many sellers moved in.</Text>
       <Text style={styles.copy}>Quotes come live from Jupiter and can change before you sign. Check price impact and the minimum you receive.</Text>
     </View>}
     {choosing && report && <Modal transparent animationType="fade" visible onRequestClose={() => setChoosing(false)}>
@@ -212,7 +212,7 @@ export function MigrationPicker({ holdings, mint, onMint, connected, onConnect, 
             {[...followed, ...singles].map(row => <Pressable key={row.mint} accessibilityRole="button" onPress={() => migrateInto(row)} style={({ pressed }) => [styles.choice, pressed && styles.dim]}>
               <Icon token={row} size={32} />
               <View style={styles.grow}><Text style={styles.label}>{row.symbol} <Text style={styles.copy}>{row.name}</Text></Text>
-                <Text style={styles.copy}>{row.count} {row.count === 1 ? 'seller' : 'sellers'} moved here{row.valueShare ? ` · ${percent.format(row.valueShare)} of the money` : ''}</Text></View>
+                <Text style={styles.copy}>{row.count} {row.count === 1 ? 'seller' : 'sellers'} moved here</Text></View>
             </Pressable>)}
           </ScrollView>
           {!connected && <Text style={styles.copy}>Picking a destination asks your Seeker or Solana wallet to connect first.</Text>}
