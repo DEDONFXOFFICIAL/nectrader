@@ -40,8 +40,8 @@ export const targets = (plan: Pick<ExitPlan, 'entry' | 'takeProfit' | 'stopLoss'
   down: plan.stopLoss === undefined ? undefined : plan.entry * (1 - plan.stopLoss / 100),
 });
 
-export const priceText = (price: number) => '$' + (price >= 1 ? price.toLocaleString('en-US', { maximumFractionDigits: 4 })
-  : price.toPrecision(4).replace(/0+$/, '').replace(/\.$/, ''));
+const small = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, maximumFractionDigits: 20 });
+export const priceText = (price: number) => '$' + (price >= 1 ? price.toLocaleString('en-US', { maximumFractionDigits: 4 }) : small.format(price));
 
 async function readPlans(owner: string) {
   try {
@@ -73,6 +73,18 @@ export async function recordEntry(owner: string, mint: string, amount: string, p
   await AsyncStorage.setItem(entriesKey(owner), JSON.stringify(entries)).catch(() => {});
 }
 
+/** Records a confirmed sell: the tracked position shrinks, and its entry is forgotten once it is gone. */
+export async function reduceEntry(owner: string, mint: string, amount: string) {
+  const sold = Number(amount);
+  const entries = await readEntries(owner);
+  const before = entries[mint];
+  if (!before || !positive(sold)) return;
+  const left = before.amount - sold;
+  if (left <= before.amount * 0.001) delete entries[mint];
+  else entries[mint] = { ...before, amount: left };
+  await AsyncStorage.setItem(entriesKey(owner), JSON.stringify(entries)).catch(() => {});
+}
+
 /** Reads current prices for every waiting plan and notifies once when a target is reached. Also runs in the background. */
 export async function checkPricePlans(owner?: string) {
   const who = owner ?? await AsyncStorage.getItem(ownerKey).catch(() => null);
@@ -83,16 +95,18 @@ export async function checkPricePlans(owner?: string) {
   const prices = await getPrices(waiting.map(plan => plan.mint)).catch(() => null);
   if (!prices) return plans;
   const now = Date.now();
-  const next = plans.map(plan => {
+  // Prices are applied to the plans as they are now, so edits made while prices loaded are kept.
+  const latest = await readPlans(who);
+  const next = latest.map(plan => {
     const price = prices.get(plan.mint);
     if (plan.hit || !price) return plan;
     const { up, down } = targets(plan);
     const kind = up !== undefined && price >= up ? 'take-profit' : down !== undefined && price <= down ? 'stop-loss' : undefined;
     return { ...plan, lastPrice: price, lastAt: now, ...(kind && { hit: { kind, price, at: now } }) };
   });
-  await AsyncStorage.setItem(plansKey(who), JSON.stringify(next)).catch(() => {});
+  // The alert is recorded before the hit is saved, so an interruption cannot swallow it.
   for (const plan of next) {
-    if (!plan.hit || plans.find(item => item.mint === plan.mint)?.hit) continue;
+    if (!plan.hit || latest.find(item => item.mint === plan.mint)?.hit) continue;
     const change = (plan.hit.price / plan.entry - 1) * 100;
     const label = plan.hit.kind === 'take-profit' ? 'take-profit' : 'stop-loss';
     await addNote({
@@ -104,6 +118,7 @@ export async function checkPricePlans(owner?: string) {
         + `Open Exit plans to review a sell of ${plan.amount} ${plan.symbol}. Nothing is sold until you approve it in your wallet.`,
     });
   }
+  await AsyncStorage.setItem(plansKey(who), JSON.stringify(next)).catch(() => {});
   return next;
 }
 
@@ -161,6 +176,11 @@ export function useExitPlans(owner: string | undefined) {
     recordEntry: async (mint: string, amount: string, price: number) => {
       if (!owner) return;
       await recordEntry(owner, mint, amount, price);
+      await reload(owner);
+    },
+    reduceEntry: async (mint: string, amount: string) => {
+      if (!owner) return;
+      await reduceEntry(owner, mint, amount);
       await reload(owner);
     },
   };

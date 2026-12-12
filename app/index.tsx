@@ -17,7 +17,7 @@ import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { findToken, getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, usdcMint, validAddress, withinBalance, type Asset, type Side } from '../src/data';
+import { confirmSwap, findToken, getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, usdcMint, validAddress, withinBalance, type Asset, type Side } from '../src/data';
 import { useDecisionReplay } from '../src/decision-replay';
 import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
@@ -27,6 +27,7 @@ import { MigrationPicker, type PickerToken } from '../src/migration-picker';
 import { PositionBrief } from '../src/position';
 import { QrScanner } from '../src/qr-scanner';
 import { addNote, useInbox, type Note } from '../src/inbox';
+import { clearPendingSwap, readPendingSwaps } from '../src/pending-swap';
 import { InboxSheet } from '../src/inbox-sheet';
 import { NecAIChat } from '../src/nec-ai-chat';
 import { allowNotifications } from '../src/notify';
@@ -96,7 +97,7 @@ export default function PortfolioScreen() {
   // then follows into the destination once a wallet is connected.
   const link = useLocalSearchParams<{ from?: string; to?: string; watch?: string }>();
   const openWatched = useRef<(mint: string) => void>(() => {});
-  const watchlist = useWatches(mint => openWatched.current(mint), id => setInboxOpen({ opened: id }));
+  const watchlist = useWatches(mint => openWatched.current(mint), id => setInboxOpen({ opened: id + ':' + Date.now() }));
   const [watchMessage, setWatchMessage] = useState('');
   // A NecFlow watch code: save the community on this phone and show it.
   const startWatch = useCallback((from: string, to?: string) => {
@@ -235,6 +236,39 @@ export default function PortfolioScreen() {
     }).finally(() => { if (!controller.signal.aborted) setPulling(false); });
     return () => controller.abort();
   }, [owner, refresh]);
+
+  // What a confirmed swap leaves behind: the entry price for exit plans, the banner and the inbox receipt.
+  function swapConfirmed(receipt: { signature: string; mint: string; amount: string; side: Side; paySymbol: string;
+    fill?: { mint: string; amount: string }; entryPrice?: number; receive?: { mint: string; symbol: string } }) {
+    if (receipt.fill && receipt.entryPrice && receipt.fill.mint !== solMint && receipt.fill.mint !== usdcMint)
+      void exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice);
+    // Selling a token shrinks its tracked position, so a later buy starts a fresh entry.
+    if (receipt.mint !== solMint && receipt.mint !== usdcMint) void exitPlans.reduceEntry(receipt.mint, receipt.amount);
+    const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
+    const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
+    setBanner({ text, signature: receipt.signature });
+    void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
+      detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
+        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
+    setRefresh(value => value + 1);
+  }
+
+  // A swap still confirming when the app closed is confirmed now.
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    void readPendingSwaps().then(async rows => {
+      for (const row of rows.filter(item => item.owner === owner)) {
+        const result = await confirmSwap(row.signature, row.order, 20_000);
+        if (!active) return;
+        if (result.status === 'complete') swapConfirmed({ ...row, fill: result.fill, entryPrice: result.entryPrice });
+        if (result.status !== 'unknown') await clearPendingSwap(row.signature);
+      }
+    });
+    return () => { active = false; };
+    // swapConfirmed reads current state; this runs once per wallet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner]);
 
   async function connect() {
     if (connection.current) return;
@@ -377,13 +411,13 @@ export default function PortfolioScreen() {
                 {(!assets.length || holdings?.partial || holdings?.error) && <Text style={styles.assetState}>{holdings?.error ?? (holdings?.partial ? 'Some token balances are unavailable.' :
                   holdings?.rows ? 'This wallet holds no tokens.' : 'Loading balances…')}</Text>}
               </View>
-            </> : section === 'Nec AI' ? (
-              <NecAIChat holdings={assets} />
-            ) : (
+            </> : section === 'Nec AI' ? null : (
               <ExitPlanPanel key={planMint} assets={assets} selected={planMint} {...exitPlans}
                 onSave={exitPlans.save} onRemove={exitPlans.remove}
                 onReview={(asset, amount) => setTrade({ asset, side: 'sell', presetAmount: amount, exitPlan: true })} />
             )}
+            {/* Nec AI stays mounted so switching tabs keeps the conversation and any answer on its way. */}
+            {owner && <View style={section === 'Nec AI' ? undefined : styles.hidden}><NecAIChat holdings={assets} /></View>}
             {notice ? <Text style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
@@ -414,24 +448,16 @@ export default function PortfolioScreen() {
               exitPlans.recordExecution(receipt.mint, receipt.signature);
             }
             if (receipt) {
-              // The price actually paid becomes this token's entry for exit plans.
-              if (receipt.fill && receipt.entryPrice && receipt.fill.mint !== solMint && receipt.fill.mint !== usdcMint)
-                void exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice);
-              const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
-              const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
-              setBanner({ text, signature: receipt.signature });
-              void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
-                detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
-                  + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
-            }
-            setRefresh(value => value + 1);
+              void clearPendingSwap(receipt.signature);
+              swapConfirmed(receipt);
+            } else setRefresh(value => value + 1);
           }} />
       )}
       {owner && transfer && (
         <WalletTransfer key={transfer} mode={transfer} owner={owner} onClose={() => setTransfer(undefined)}
           onSent={() => setRefresh(value => value + 1)} />
       )}
-      {inboxOpen && <InboxSheet inbox={inbox} opened={inboxOpen.opened} onClose={() => setInboxOpen(undefined)}
+      {inboxOpen && <InboxSheet key={inboxOpen.opened ?? 'list'} inbox={inbox} opened={inboxOpen.opened?.replace(/:\d+$/, '')} onClose={() => setInboxOpen(undefined)}
         onOpenToken={(note: Note) => {
           setInboxOpen(undefined);
           if (note.kind === 'price' && note.mint) { setPlanMint(note.mint); setSection('Exit plans'); setPosition(undefined); }
@@ -456,6 +482,7 @@ const styles = StyleSheet.create({
   banner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.panel },
   bannerTitle: { color: colors.text, fontFamily: strong, fontSize: 14 },
   badge: { position: 'absolute', top: 5, right: 5, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
+  hidden: { display: 'none' },
   badgeText: { color: colors.bg, fontFamily: strong, fontSize: 10 },
   wordmark: { color: colors.text, fontFamily: display, fontSize: 35, letterSpacing: -1.8 },
   headerMark: { color: colors.text, fontFamily: display, fontSize: 22, letterSpacing: -1 },

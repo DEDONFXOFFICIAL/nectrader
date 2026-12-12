@@ -94,9 +94,11 @@ export async function getHoldings(owner: string, signal: AbortSignal) {
     partial,
     rows: rows.filter(row => typeof row?.mint === 'string' && validAddress(row.mint) && typeof row.symbol === 'string' &&
         typeof row.balance === 'string' && /^\d+(\.\d+)?$/.test(row.balance) && Number(row.balance) > 0 && Number.isFinite(Number(row.balance)))
-      .map(row => ({ ...row, name: [solAsset, usdcAsset].find(asset => asset.mint === row.mint)?.name ?? row.symbol,
-        price: typeof row.price === 'number' && Number.isFinite(row.price) && row.price > 0 ? row.price : undefined,
-        value: typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0 ? row.value : undefined }))
+      .map(row => {
+        const price = typeof row.price === 'number' && Number.isFinite(row.price) && row.price > 0 ? row.price : undefined;
+        return { ...row, name: [solAsset, usdcAsset].find(asset => asset.mint === row.mint)?.name ?? row.symbol,
+          price, value: price === undefined ? undefined : price * Number(row.balance) };
+      })
       // Most valuable first; tokens without a price at the bottom.
       .sort((a, b) => (b.value ?? -1) - (a.value ?? -1)),
   };
@@ -142,14 +144,19 @@ export async function getPrices(mints: string[], signal?: AbortSignal) {
 }
 
 type Confirmation = { status?: string; signature?: string; reason?: string; fill?: Fill; entryPrice?: number };
-/** Waits for Solana to confirm a swap the wallet sent: success only once it is confirmed without an error. */
-export async function confirmSwap(signature: string, order: string, signal?: AbortSignal) {
-  for (let attempt = 0; attempt < 45 && !signal?.aborted; attempt++) {
+/** Waits up to `waitMs` for Solana to confirm a swap the wallet sent: success only once it is confirmed without an error. */
+export async function confirmSwap(signature: string, order: string, waitMs = 90_000) {
+  const deadline = Date.now() + waitMs;
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
     await new Promise(resolve => setTimeout(resolve, attempt ? 2_000 : 1_500));
     const result = await request<Confirmation>('/api/swap', {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'confirm', signature, order }),
-    }, 15_000).catch(() => null);
+    }, 10_000).catch((error: unknown) => {
+      // NecFlow refused it (not the quoted swap): waiting longer will not help.
+      if (error instanceof ApiError && error.status === 400) return { status: 'failed', reason: error.message } as Confirmation;
+      return null;
+    });
     if (result?.status === 'confirmed') return { status: 'complete' as const, signature, fill: fillOf(result.fill), entryPrice: entryOf(result.entryPrice) };
     if (result?.status === 'failed') return { status: 'failed' as const, signature,
       reason: typeof result.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined };

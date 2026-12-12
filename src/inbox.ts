@@ -12,6 +12,19 @@ export type Note = {
 };
 
 const key = 'nectrader:inbox:v1';
+// Every note id ever delivered, so a deleted or old note is never delivered again.
+const deliveredKey = 'nectrader:inbox:delivered:v1';
+let delivered: Set<string> | undefined;
+async function deliveredIds() {
+  if (delivered) return delivered;
+  try {
+    const rows = JSON.parse((await AsyncStorage.getItem(deliveredKey)) ?? '[]');
+    delivered = new Set(Array.isArray(rows) ? rows.filter((id: unknown) => typeof id === 'string') : []);
+  } catch {
+    delivered = new Set();
+  }
+  return delivered;
+}
 const limit = 60;
 const listeners = new Set<(notes: Note[]) => void>();
 let cache: Note[] | undefined;
@@ -35,9 +48,9 @@ async function load(force = false) {
 }
 
 /** Changes the inbox one step at a time, saves it and tells every open screen. */
-function change(update: (notes: Note[]) => Note[]) {
+function change(update: (notes: Note[]) => Note[] | Promise<Note[]>) {
   queue = queue.catch(() => {}).then(async () => {
-    const next = update(await load()).sort((a, b) => b.at - a.at).slice(0, limit);
+    const next = (await update(await load())).sort((a, b) => b.at - a.at).slice(0, limit);
     cache = next;
     listeners.forEach(listener => listener(next));
     await AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => {});
@@ -48,8 +61,11 @@ function change(update: (notes: Note[]) => Note[]) {
 /** Adds a notification once (by id) and, unless `quiet`, shows it on the phone with the NecFlow tune. */
 export async function addNote(note: Omit<Note, 'at' | 'read'> & { at?: number }, quiet = false) {
   let added = false;
-  await change(notes => {
-    if (notes.some(item => item.id === note.id)) return notes;
+  await change(async notes => {
+    const seen = await deliveredIds();
+    if (seen.has(note.id) || notes.some(item => item.id === note.id)) return notes;
+    seen.add(note.id);
+    await AsyncStorage.setItem(deliveredKey, JSON.stringify([...seen].slice(-500))).catch(() => {});
     added = true;
     return [{ ...note, at: note.at ?? Date.now(), read: false }, ...notes];
   });

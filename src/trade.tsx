@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { confirmSwap, executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
+import { clearPendingSwap, savePendingSwap } from './pending-swap';
 import { sendWalletSwap, signWalletSwap, walletCanSend, walletLost, walletProblem } from './seeker';
 import { body, colors, display, strong } from './theme';
 
@@ -164,10 +165,15 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
       // sent by the wallet itself, then confirmed on Solana. Other swaps go back to Jupiter to send.
       let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
-      if (reviewed.selfSend && await walletCanSend(owner, reviewed.transaction)) {
+      if (await walletCanSend(owner, reviewed.transaction)) {
         const signature = await sendWalletSwap(owner, reviewed.transaction);
         setBusy('submit');
+        // Saved first, so a swap still confirming when the app closes is confirmed on the next launch.
+        const saved = { signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized, side, paySymbol: paying.symbol,
+          receive: receiving && { mint: receiving.mint, symbol: receiving.symbol }, at: Date.now() };
+        await savePendingSwap(saved);
         result = await confirmSwap(signature, reviewed.order);
+        if (result.status !== 'unknown') await clearPendingSwap(signature);
       } else {
         const signed = await signWalletSwap(owner, reviewed.transaction);
         if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');

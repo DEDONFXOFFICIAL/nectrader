@@ -93,13 +93,17 @@ const rememberFresh = () => { fresh = true; };
 void AsyncStorage.removeItem('nectrader:wallet:fresh-session').catch(() => {});
 const refused = (error: unknown) => brokenSession.has(codeOf(error) ?? '') || codeOf(error) === 'authorization-declined';
 
-/** Runs one wallet request. If the saved session is refused or broken, reconnect and ask again in one wallet visit. */
-async function inWallet<T>(owner: string, request: () => Promise<T>, freshRequest: () => Promise<T>) {
+// Failures that happen before the wallet could have sent anything: safe to ask again for a send.
+const beforeSending = new Set(['authorization-declined', 'association-failed', 'not-configured']);
+
+/** Runs one wallet request. If the saved session is refused or broken, reconnect and ask again in one wallet visit.
+ * A request that sends (`sends`) is asked again only after failures that happen before the wallet could have sent it. */
+async function inWallet<T>(owner: string, request: () => Promise<T>, freshRequest: () => Promise<T>, sends = false) {
   if (!(await needsFresh())) {
     try {
       return await request();
     } catch (error) {
-      if (!refused(error)) throw error;
+      if (sends ? !beforeSending.has(codeOf(error) ?? '') : !refused(error)) throw error;
       if (codeOf(error) === 'authorization-declined') rememberFresh();
     }
   }
@@ -107,7 +111,8 @@ async function inWallet<T>(owner: string, request: () => Promise<T>, freshReques
   const result = await freshRequest();
   fresh = false;
   const again = await SeekerConnect.restore();
-  if (again?.accounts[0]?.address !== owner)
+  // A sent transaction is already on its way; only a signature still waiting to be sent is refused here.
+  if (!sends && again?.accounts[0]?.address !== owner)
     throw new Error('Your wallet signed with a different account. Switch back to ' + owner.slice(0, 4) + '…' + owner.slice(-4) + ' and try again.');
   return result;
 }
@@ -160,7 +165,7 @@ export async function sendWalletSwap(owner: string, encoded: string) {
   const options = { commitment: 'confirmed' } as const;
   const [signature] = await inWallet(owner,
     () => SeekerConnect.signAndSendTransactions([bytes], options),
-    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [bytes], options }]))[0]);
+    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [bytes], options }]))[0], true);
   if (!signature || signature.length !== 64) throw new Error('The wallet returned no transaction signature.');
   return getBase58Decoder().decode(signature);
 }
@@ -207,7 +212,7 @@ export async function sendSol(owner: string, transfer: { bytes: Uint8Array; minC
   const options = { commitment: 'confirmed', minContextSlot: transfer.minContextSlot } as const;
   const [signature] = await inWallet(owner,
     () => SeekerConnect.signAndSendTransactions([transfer.bytes], options),
-    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [transfer.bytes], options }]))[0]);
+    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [transfer.bytes], options }]))[0], true);
   if (!signature || signature.length !== 64) throw new Error('The wallet returned no transaction signature.');
   return getBase58Decoder().decode(signature);
 }
