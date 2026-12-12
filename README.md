@@ -65,7 +65,7 @@ npm run android
 
 Connect a Seeker over USB, or start an Android emulator, before running the Android command. To preview the interface in a browser, run `npm run web`. Wallet approval requires the native Android app. [Seeker Connect quickstart](https://docs.solanamobile.com/solana-mobile-stack/seeker-connect-quickstart)
 
-NecTrader uses the NecFlow API and the public Solana mainnet RPC.
+NecTrader uses the NecFlow API and the public Solana mainnet RPC. The app requires no environment variables. See [.env.example](.env.example).
 
 ```sh
 npm run typecheck
