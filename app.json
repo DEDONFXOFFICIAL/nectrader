@@ -1,46 +1,27 @@
 {
   "expo": {
-    "name": "NecTrader",
-    "slug": "nectrader",
-    "version": "1.0.19",
-    "orientation": "portrait",
-    "scheme": "nektrader",
-    "userInterfaceStyle": "dark",
-    "icon": "./assets/icon.png",
     "android": {
-      "package": "com.necflow.nektrader",
-      "versionCode": 20,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#121214"
+        "backgroundColor": "#E6F4FE",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "www.necflow.xyz",
-              "pathPrefix": "/follow"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
-      ]
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "package": "com.anonymous.nectrader",
+      "predictiveBackGestureEnabled": false
     },
-    "web": {
-      "output": "static",
-      "favicon": "./assets/nek-mark.png"
+    "experiments": {
+      "reactCompiler": true,
+      "typedRoutes": true
     },
+    "icon": "./assets/images/icon.png",
+    "ios": {
+      "icon": "./assets/expo.icon"
+    },
+    "name": "Nectrader",
+    "orientation": "portrait",
     "plugins": [
-      "expo-router",
-      "./plugins/with-windows-cmake-paths",
-      "./plugins/with-keep-workmanager",
-      "expo-font",
       [
         "expo-dev-client",
         {
@@ -48,31 +29,26 @@
           "skipOnboarding": true
         }
       ],
+      "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#121214"
+          "android": {
+            "image": "./assets/images/splash-icon.png",
+            "imageWidth": 76
+          },
+          "backgroundColor": "#208AEF"
         }
       ],
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "NecTrader uses the camera to scan NecFlow follow codes and Solana addresses.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
-        }
-      ],
-      "expo-background-task",
-      [
-        "expo-notifications",
-        {
-          "color": "#FFDA4D",
-          "sounds": [
-            "./assets/sounds/necflow_alert.mp3"
-          ]
-        }
-      ],
-      "expo-status-bar"
-    ]
+      "expo-status-bar",
+      "expo-font"
+    ],
+    "scheme": "nectrader",
+    "slug": "nectrader",
+    "userInterfaceStyle": "automatic",
+    "web": {
+      "favicon": "./assets/images/favicon.png",
+      "output": "static"
+    }
   }
 }
