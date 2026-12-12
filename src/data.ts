@@ -137,10 +137,16 @@ const fillOf = (value: unknown) => {
   return fill && typeof fill.mint === 'string' && validAddress(fill.mint) && typeof fill.amount === 'string' && decimal.test(fill.amount) ? fill : undefined;
 };
 
-/** Current USD prices for up to 30 mints. */
+/** Current USD prices, 30 mints per request. */
 export async function getPrices(mints: string[], signal?: AbortSignal) {
-  const { prices } = await request<{ prices?: Record<string, number> }>('/api/swap?prices=' + encodeURIComponent(mints.slice(0, 30).join(',')), { signal });
-  return new Map(Object.entries(prices ?? {}).filter(([mint, price]) => validAddress(mint) && Number.isFinite(price) && price > 0));
+  const unique = [...new Set(mints)];
+  const batches = Array.from({ length: Math.ceil(unique.length / 30) }, (_, index) => unique.slice(index * 30, index * 30 + 30));
+  const found = new Map<string, number>();
+  for (const batch of batches) {
+    const { prices } = await request<{ prices?: Record<string, number> }>('/api/swap?prices=' + encodeURIComponent(batch.join(',')), { signal });
+    for (const [mint, price] of Object.entries(prices ?? {})) if (validAddress(mint) && Number.isFinite(price) && price > 0) found.set(mint, price);
+  }
+  return found;
 }
 
 type Confirmation = { status?: string; signature?: string; reason?: string; fill?: Fill; entryPrice?: number };
@@ -153,10 +159,11 @@ export async function confirmSwap(signature: string, order: string, waitMs = 90_
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'confirm', signature, order }),
     }, 10_000).catch((error: unknown) => {
-      // NecFlow refused it (not the quoted swap): waiting longer will not help.
-      if (error instanceof ApiError && error.status === 400) return { status: 'failed', reason: error.message } as Confirmation;
+      // NecFlow refused the check: waiting longer will not help, but it is not proof the swap failed on Solana.
+      if (error instanceof ApiError && error.status === 400) return { status: 'refused' } as Confirmation;
       return null;
     });
+    if (result?.status === 'refused') break;
     if (result?.status === 'confirmed') return { status: 'complete' as const, signature, fill: fillOf(result.fill), entryPrice: entryOf(result.entryPrice) };
     if (result?.status === 'failed') return { status: 'failed' as const, signature,
       reason: typeof result.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined };
@@ -166,12 +173,14 @@ export async function confirmSwap(signature: string, order: string, waitMs = 90_
 
 export async function executeQuote(transaction: string, order: string) {
   try {
-    const result = await request<{ signature?: string; failed?: boolean; reason?: string; fill?: Fill; entryPrice?: number }>('/api/swap', {
+    const result = await request<{ signature?: string; failed?: boolean; pending?: boolean; reason?: string; fill?: Fill; entryPrice?: number }>('/api/swap', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'execute', transaction, order }),
     }, 40000);
     const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
     const reason = typeof result?.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined;
+    // Jupiter could not tell whether it landed: Solana decides.
+    if (result?.pending === true) return signature ? confirmSwap(signature, order) : { status: 'unknown' as const };
     if (result?.failed === true) return { status: 'failed' as const, signature, reason };
     if (signature) return { status: 'complete' as const, signature, fill: fillOf(result?.fill), entryPrice: entryOf(result?.entryPrice) };
   } catch (error) {

@@ -147,7 +147,8 @@ export default function PortfolioScreen() {
     setScanning(false);
     if (target.kind === 'watch') startWatch(target.from, target.to);
     else if (target.kind === 'follow') startFollow(target.from, target.to);
-    else startFollow(target.mint);
+    // A token code opens the swap into that token.
+    else startFollow(undefined, target.mint);
   }
   useEffect(() => {
     if (!pendingFollow) return;
@@ -238,19 +239,23 @@ export default function PortfolioScreen() {
   }, [owner, refresh]);
 
   // What a confirmed swap leaves behind: the entry price for exit plans, the banner and the inbox receipt.
-  function swapConfirmed(receipt: { signature: string; mint: string; amount: string; side: Side; paySymbol: string;
+  // Each write is keyed by the transaction, so a swap recovered after a restart is never counted twice.
+  async function swapConfirmed(receipt: { signature: string; mint: string; amount: string; side: Side; paySymbol: string;
     fill?: { mint: string; amount: string }; entryPrice?: number; receive?: { mint: string; symbol: string } }) {
+    const writes: Promise<unknown>[] = [];
     if (receipt.fill && receipt.entryPrice && receipt.fill.mint !== solMint && receipt.fill.mint !== usdcMint)
-      void exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice);
+      writes.push(exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice, receipt.signature));
     // Selling a token shrinks its tracked position, so a later buy starts a fresh entry.
-    if (receipt.mint !== solMint && receipt.mint !== usdcMint) void exitPlans.reduceEntry(receipt.mint, receipt.amount);
+    if (receipt.mint !== solMint && receipt.mint !== usdcMint) writes.push(exitPlans.reduceEntry(receipt.mint, receipt.amount, receipt.signature));
     const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
     const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
     setBanner({ text, signature: receipt.signature });
-    void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
+    writes.push(addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
       detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
-        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
+        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true));
     setRefresh(value => value + 1);
+    await Promise.allSettled(writes);
+    await clearPendingSwap(receipt.signature);
   }
 
   // A swap still confirming when the app closed is confirmed now.
@@ -261,8 +266,10 @@ export default function PortfolioScreen() {
       for (const row of rows.filter(item => item.owner === owner)) {
         const result = await confirmSwap(row.signature, row.order, 20_000);
         if (!active) return;
-        if (result.status === 'complete') swapConfirmed({ ...row, fill: result.fill, entryPrice: result.entryPrice });
-        if (result.status !== 'unknown') await clearPendingSwap(row.signature);
+        if (result.status === 'complete') {
+          if (row.plan && row.side === 'sell') exitPlans.recordExecution(row.mint, row.signature);
+          await swapConfirmed({ ...row, fill: result.fill, entryPrice: result.entryPrice });
+        } else if (result.status === 'failed') await clearPendingSwap(row.signature);
       }
     });
     return () => { active = false; };
@@ -431,7 +438,7 @@ export default function PortfolioScreen() {
       )}
       {owner && trade && (
         <Trade key={trade.asset.mint + trade.side} asset={trade.asset} assets={assets}
-          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} destination={trade.destination} payWith={trade.payWith}
+          owner={owner} initialSide={trade.side} holdingAction={trade.holdingAction} presetAmount={trade.presetAmount} exitPlan={Boolean(trade.exitPlan)} destination={trade.destination} payWith={trade.payWith}
           onClose={() => setTrade(undefined)} onDisconnected={() => {
             setTrade(undefined);
             setOwner(undefined);
@@ -447,10 +454,8 @@ export default function PortfolioScreen() {
               && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
               exitPlans.recordExecution(receipt.mint, receipt.signature);
             }
-            if (receipt) {
-              void clearPendingSwap(receipt.signature);
-              swapConfirmed(receipt);
-            } else setRefresh(value => value + 1);
+            if (receipt) void swapConfirmed(receipt);
+            else setRefresh(value => value + 1);
           }} />
       )}
       {owner && transfer && (

@@ -5,6 +5,8 @@ import { validAddress, type Asset, type Side } from './data';
 export type PendingSwap = {
   signature: string; order: string; owner: string; mint: string; amount: string; side: Side; paySymbol: string;
   receive?: Pick<Asset, 'mint' | 'symbol'>; at: number;
+  /** The sell an exit plan asked for, so a recovered swap still marks the plan done. */
+  plan?: boolean;
 };
 
 const key = 'nectrader:pending-swaps:v1';

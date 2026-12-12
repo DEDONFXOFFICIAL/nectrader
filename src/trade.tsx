@@ -8,6 +8,7 @@ import { HoldingDestinations, type HoldingAction } from './holding-destinations'
 import { KeyboardFrame } from './keyboard-frame';
 import { clearPendingSwap, savePendingSwap } from './pending-swap';
 import { sendWalletSwap, signWalletSwap, walletCanSend, walletLost, walletProblem } from './seeker';
+import { getBase58Decoder, getBase64Encoder } from '@solana/kit';
 import { body, colors, display, strong } from './theme';
 
 const unique = (assets: Asset[]) => assets.filter((asset, index) => assets.findIndex(item => item.mint === asset.mint) === index);
@@ -37,8 +38,8 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
   );
 }
 
-export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, payWith, onClose, onSettled, onDisconnected }: {
-  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string;
+export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, exitPlan, destination, payWith, onClose, onSettled, onDisconnected }: {
+  asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string; exitPlan?: boolean;
   destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; payWith?: string; onClose: () => void;
   onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill; entryPrice?: number;
     paySymbol: string; receive?: Pick<Asset, 'mint' | 'symbol'> }) => void;
@@ -166,22 +167,30 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
       // sent by the wallet itself, then confirmed on Solana. Other swaps go back to Jupiter to send.
       let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
+      // Saved before anything can land, so a swap still confirming when the app closes is confirmed on the next launch.
+      // A confirmed swap is cleared by the home screen once its receipt is written.
+      const remember = (signature: string) => savePendingSwap({ signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized,
+        side, paySymbol: paying.symbol, receive: receiving && { mint: receiving.mint, symbol: receiving.symbol }, at: Date.now(),
+        plan: Boolean(exitPlan && presetAmount && Number(presetAmount) === Number(normalized)) });
+      let sent: string | undefined;
       if (await walletCanSend(owner, reviewed.transaction)) {
         sending = true;
-        const signature = await sendWalletSwap(owner, reviewed.transaction);
+        sent = await sendWalletSwap(owner, reviewed.transaction);
         setBusy('submit');
-        // Saved first, so a swap still confirming when the app closes is confirmed on the next launch.
-        const saved = { signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized, side, paySymbol: paying.symbol,
-          receive: receiving && { mint: receiving.mint, symbol: receiving.symbol }, at: Date.now() };
-        await savePendingSwap(saved);
-        result = await confirmSwap(signature, reviewed.order);
-        if (result.status !== 'unknown') await clearPendingSwap(signature);
+        await remember(sent);
+        result = await confirmSwap(sent, reviewed.order);
       } else {
         const signed = await signWalletSwap(owner, reviewed.transaction);
         if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');
         setBusy('submit');
+        // The first signature names the transaction before Jupiter sends it.
+        const bytes = new Uint8Array(getBase64Encoder().encode(signed));
+        sent = bytes[0] >= 1 && bytes.length > 65 ? getBase58Decoder().decode(bytes.slice(1, 65)) : undefined;
+        if (sent) await remember(sent);
         result = await executeQuote(signed, reviewed.order);
+        if (result.status === 'rejected' && sent) await clearPendingSwap(sent);
       }
+      if (result.status === 'failed' && sent) await clearPendingSwap(sent);
       setQuote(undefined);
       switch (result.status) {
         case 'complete':
@@ -200,7 +209,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           setNotice(result.message);
           break;
         case 'unknown':
-          setFinished({ signature: 'signature' in result ? result.signature : undefined });
+          setFinished({ signature: ('signature' in result ? result.signature : undefined) ?? sent });
           setNotice('Solana has not confirmed the swap yet. Check your wallet activity before trying again.');
           onSettled();
           break;

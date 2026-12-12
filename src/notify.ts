@@ -35,14 +35,14 @@ async function ensureChannel() {
   });
 }
 
-/** Asks for permission to notify (only if not answered yet) and sets up the alert channel. */
-export async function allowNotifications() {
+/** Sets up the alert channel and says whether NecTrader may notify. Asks the phone only when `ask` is set (after wallet connect). */
+export async function allowNotifications(ask = true) {
   const Notifications = native()?.Notifications;
   if (!Notifications) return false;
   await ensureChannel().catch(() => {});
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return true;
-  if (!current.canAskAgain) return false;
+  if (!ask || !current.canAskAgain) return false;
   return (await Notifications.requestPermissionsAsync()).granted;
 }
 

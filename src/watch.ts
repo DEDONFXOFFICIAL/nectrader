@@ -150,10 +150,11 @@ export function useWatches(onOpen: (mint: string) => void, onNote?: (id: string)
       await writeWatches(rows);
     }
     setWatches(rows);
-    const allowed = await allowNotifications().catch(() => false);
+    // The phone is asked for permission after wallet connect, not here.
+    const allowed = await allowNotifications(false).catch(() => false);
     await startBackgroundChecks();
     void checkWatches().then(setWatches).catch(() => {});
-    return allowed ? '' : 'Turn on notifications for NecTrader to get alerts.';
+    return allowed ? '' : 'Alerts start once you connect your wallet and allow notifications.';
   }, []);
 
   const remove = useCallback(async (mint: string) => {

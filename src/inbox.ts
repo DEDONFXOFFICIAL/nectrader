@@ -64,10 +64,15 @@ export async function addNote(note: Omit<Note, 'at' | 'read'> & { at?: number },
   await change(async notes => {
     const seen = await deliveredIds();
     if (seen.has(note.id) || notes.some(item => item.id === note.id)) return notes;
-    seen.add(note.id);
-    await AsyncStorage.setItem(deliveredKey, JSON.stringify([...seen].slice(-500))).catch(() => {});
     added = true;
     return [{ ...note, at: note.at ?? Date.now(), read: false }, ...notes];
+  });
+  // The note is saved first; its id joins the delivered list after, so a stop in between cannot lose the alert.
+  if (added) await change(async notes => {
+    const seen = await deliveredIds();
+    seen.add(note.id);
+    await AsyncStorage.setItem(deliveredKey, JSON.stringify([...seen].slice(-500))).catch(() => {});
+    return notes;
   });
   if (added && !quiet) await pushNotification(note.title, note.body, { note: note.id, ...(note.mint && { mint: note.mint }) });
 }

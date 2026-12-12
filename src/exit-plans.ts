@@ -9,6 +9,22 @@ const checkEvery = 60_000;
 const ownerKey = 'nectrader:exit-owner';
 const plansKey = (owner: string) => 'nectrader:exit-plans:v2:' + owner;
 const entriesKey = (owner: string) => 'nectrader:entries:v1:' + owner;
+const countedKey = (owner: string) => 'nectrader:entries:counted:v1:' + owner;
+
+/** Runs an entry change once per transaction: a swap confirmed again after a restart is not counted twice. */
+async function once(owner: string, signature: string | undefined, work: () => Promise<void>) {
+  if (!signature) return work();
+  let counted: string[] = [];
+  try {
+    const rows: unknown = JSON.parse((await AsyncStorage.getItem(countedKey(owner))) ?? '[]');
+    counted = Array.isArray(rows) ? rows.filter((row): row is string => typeof row === 'string') : [];
+  } catch {
+    // An unreadable ledger starts again.
+  }
+  if (counted.includes(signature)) return;
+  await work();
+  await AsyncStorage.setItem(countedKey(owner), JSON.stringify([...counted, signature].slice(-200))).catch(() => {});
+}
 
 /** What the trader paid per token, in USD, from confirmed NecTrader buys (averaged over buys). */
 export type Entry = { price: number; amount: number; at: number };
@@ -71,8 +87,8 @@ export async function readEntries(owner: string): Promise<Entries> {
 }
 
 /** Records a confirmed buy: the entry becomes the average price paid across NecTrader buys. */
-export function recordEntry(owner: string, mint: string, amount: string, price: number) {
-  return serial(() => writeEntry(owner, mint, amount, price));
+export function recordEntry(owner: string, mint: string, amount: string, price: number, signature?: string) {
+  return serial(() => once(owner, signature && 'buy:' + signature, () => writeEntry(owner, mint, amount, price)));
 }
 
 async function writeEntry(owner: string, mint: string, amount: string, price: number) {
@@ -86,8 +102,8 @@ async function writeEntry(owner: string, mint: string, amount: string, price: nu
 }
 
 /** Records a confirmed sell: the tracked position shrinks, and its entry is forgotten once it is gone. */
-export function reduceEntry(owner: string, mint: string, amount: string) {
-  return serial(() => shrinkEntry(owner, mint, amount));
+export function reduceEntry(owner: string, mint: string, amount: string, signature?: string) {
+  return serial(() => once(owner, signature && 'sell:' + signature, () => shrinkEntry(owner, mint, amount)));
 }
 
 async function shrinkEntry(owner: string, mint: string, amount: string) {
@@ -192,14 +208,14 @@ export function useExitPlans(owner: string | undefined) {
     remove: (mint: string) => commit(rows => rows.filter(plan => plan.mint !== mint)),
     recordExecution: (mint: string, signature: string) => commit(rows => rows.map(plan =>
       plan.mint === mint && plan.hit ? { ...plan, execution: { signature, at: Date.now() } } : plan)),
-    recordEntry: async (mint: string, amount: string, price: number) => {
+    recordEntry: async (mint: string, amount: string, price: number, signature?: string) => {
       if (!owner) return;
-      await recordEntry(owner, mint, amount, price);
+      await recordEntry(owner, mint, amount, price, signature);
       await reload(owner);
     },
-    reduceEntry: async (mint: string, amount: string) => {
+    reduceEntry: async (mint: string, amount: string, signature?: string) => {
       if (!owner) return;
-      await reduceEntry(owner, mint, amount);
+      await reduceEntry(owner, mint, amount, signature);
       await reload(owner);
     },
   };
