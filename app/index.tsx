@@ -241,8 +241,8 @@ export default function PortfolioScreen() {
   // What a confirmed swap leaves behind: the entry price for exit plans, the banner and the inbox receipt.
   // Each write is keyed by the transaction, so a swap recovered after a restart is never counted twice.
   async function swapConfirmed(receipt: { signature: string; mint: string; amount: string; side: Side; paySymbol: string;
-    fill?: { mint: string; amount: string }; entryPrice?: number; receive?: { mint: string; symbol: string } }) {
-    const writes: Promise<unknown>[] = [];
+    fill?: { mint: string; amount: string }; entryPrice?: number; receive?: { mint: string; symbol: string } }, plan?: Promise<unknown>) {
+    const writes: Promise<unknown>[] = plan ? [plan] : [];
     if (receipt.fill && receipt.entryPrice && receipt.fill.mint !== solMint && receipt.fill.mint !== usdcMint)
       writes.push(exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice, receipt.signature));
     // Selling a token shrinks its tracked position, so a later buy starts a fresh entry.
@@ -250,9 +250,9 @@ export default function PortfolioScreen() {
     const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
     const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
     setBanner({ text, signature: receipt.signature });
-    void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
+    writes.push(addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
       detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
-        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
+        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true));
     setRefresh(value => value + 1);
     // The pending row stays until the entry is saved, so a failed write is tried again on the next launch.
     await Promise.all(writes);
@@ -455,11 +455,10 @@ export default function PortfolioScreen() {
             if (receipt?.side === 'sell' && trade.decisionId && receipt.mint === trade.asset.mint) {
               replay.record(trade.decisionId, receipt.mint, receipt.signature, receipt.amount, receipt.fill);
             }
-            if (receipt?.side === 'sell' && trade.exitPlan && amount && receipt.mint === trade.asset.mint
-              && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
-              void exitPlans.recordExecution(receipt.mint, receipt.signature).catch(() => {});
-            }
-            if (receipt) void swapConfirmed(receipt).catch(() => {});
+            const plan = receipt?.side === 'sell' && trade.exitPlan && amount && receipt.mint === trade.asset.mint
+              && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)
+              ? exitPlans.recordExecution(receipt.mint, receipt.signature) : undefined;
+            if (receipt) void swapConfirmed(receipt, plan).catch(() => {});
             else setRefresh(value => value + 1);
           }} />
       )}

@@ -192,7 +192,12 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
         if (executed.status === 'rejected' && sent) await clearPendingSwap(sent);
         if (executed.status === 'pending') {
           // Jupiter could not tell whether it landed: remember the transaction it named, then let Solana decide.
-          if (executed.signature !== sent) { if (sent) await clearPendingSwap(sent); sent = executed.signature; await remember(sent); }
+          if (executed.signature !== sent) {
+            const named = sent;
+            sent = executed.signature;
+            await remember(sent);
+            if (named) await clearPendingSwap(named);
+          }
           result = await confirmSwap(sent, reviewed.order);
         } else result = executed;
       }
