@@ -38,6 +38,7 @@ import { WatchList } from '../src/watch-list';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
+import { ResearchAttribution } from '../src/research-panels';
 
 // Migrate leads: following observed sellers is NecTrader's core action. It also works without a wallet.
 const sections = ['Migrate', 'Wallet', 'Nec AI', 'Exit plans'] as const;
@@ -432,6 +433,8 @@ export default function PortfolioScreen() {
             )}
             {/* Nec AI stays mounted so switching tabs keeps the conversation and any answer on its way. */}
             {owner && <View style={section === 'Nec AI' ? undefined : styles.hidden}><NecAIChat holdings={assets} /></View>}
+            {/* Wallet values, exit plan prices and Nec AI answers come from CoinGecko; Migrate credits it in its own panel. */}
+            {owner && section !== 'Migrate' && <ResearchAttribution />}
             {notice ? <Text style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
