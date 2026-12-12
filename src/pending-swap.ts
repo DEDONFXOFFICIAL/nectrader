@@ -37,6 +37,14 @@ export function savePendingSwap(swap: PendingSwap) {
   });
 }
 
+/** Swaps one pending signature for another in a single write. A failed write rejects and keeps the old row. */
+export function replacePendingSwap(old: string | undefined, swap: PendingSwap) {
+  return serial(async () => {
+    const rows = (await readPendingSwaps()).filter(row => row.signature !== swap.signature && row.signature !== old);
+    await AsyncStorage.setItem(key, JSON.stringify([...rows, swap].slice(-10)));
+  });
+}
+
 export function clearPendingSwap(signature: string) {
   return serial(async () => {
     const rows = (await readPendingSwaps()).filter(row => row.signature !== signature);

@@ -252,7 +252,7 @@ export default function PortfolioScreen() {
     setBanner({ text, signature: receipt.signature });
     writes.push(addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
       detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
-        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true));
+        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true, true));
     setRefresh(value => value + 1);
     // The pending row stays until the entry is saved, so a failed write is tried again on the next launch.
     await Promise.all(writes);

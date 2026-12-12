@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { confirmSwap, executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
-import { clearPendingSwap, savePendingSwap } from './pending-swap';
+import { clearPendingSwap, replacePendingSwap, savePendingSwap } from './pending-swap';
 import { sendWalletSwap, signWalletSwap, walletCanSend, walletLost, walletProblem } from './seeker';
 import { getBase58Decoder, getBase64Encoder } from '@solana/kit';
 import { body, colors, display, strong } from './theme';
@@ -169,9 +169,10 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
       // Saved before anything can land, so a swap still confirming when the app closes is confirmed on the next launch.
       // A confirmed swap is cleared by the home screen once its receipt is written.
-      const remember = (signature: string) => savePendingSwap({ signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized,
+      const row = (signature: string) => ({ signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized,
         side, paySymbol: paying.symbol, receive: receiving && { mint: receiving.mint, symbol: receiving.symbol }, at: Date.now(),
         plan: Boolean(exitPlan && paying.mint === asset.mint && presetAmount && Number(presetAmount) === Number(normalized)) });
+      const remember = (signature: string) => savePendingSwap(row(signature));
       let sent: string | undefined;
       if (await walletCanSend(owner, reviewed.transaction)) {
         sending = true;
@@ -195,8 +196,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           if (executed.signature !== sent) {
             const named = sent;
             sent = executed.signature;
-            await remember(sent);
-            if (named) await clearPendingSwap(named);
+            // One write swaps the rows; if the phone cannot save it, the old row stays and confirmation goes on.
+            await replacePendingSwap(named, row(sent)).catch(() => {});
           }
           result = await confirmSwap(sent, reviewed.order);
         } else result = executed;

@@ -47,26 +47,32 @@ async function load(force = false) {
   return cache;
 }
 
-/** Changes the inbox one step at a time, saves it and tells every open screen. */
-function change(update: (notes: Note[]) => Note[] | Promise<Note[]>) {
-  queue = queue.catch(() => {}).then(async () => {
+/** Changes the inbox one step at a time, saves it and tells every open screen. With `strict`, a failed save rejects. */
+function change(update: (notes: Note[]) => Note[] | Promise<Note[]>, strict = false) {
+  const run = queue.catch(() => {}).then(async () => {
     const next = (await update(await load())).sort((a, b) => b.at - a.at).slice(0, limit);
     cache = next;
     listeners.forEach(listener => listener(next));
-    await AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => {});
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(next));
+    } catch (error) {
+      if (strict) { cache = undefined; throw error; }
+    }
   });
-  return queue;
+  queue = run.catch(() => {});
+  return strict ? run : queue;
 }
 
-/** Adds a notification once (by id) and, unless `quiet`, shows it on the phone with the NecFlow tune. */
-export async function addNote(note: Omit<Note, 'at' | 'read'> & { at?: number }, quiet = false) {
+/** Adds a notification once (by id) and, unless `quiet`, shows it on the phone with the NecFlow tune.
+ * With `strict` (swap receipts), a note that could not be saved rejects, so its swap is tried again later. */
+export async function addNote(note: Omit<Note, 'at' | 'read'> & { at?: number }, quiet = false, strict = false) {
   let added = false;
   await change(async notes => {
     const seen = await deliveredIds();
     if (seen.has(note.id) || notes.some(item => item.id === note.id)) return notes;
     added = true;
     return [{ ...note, at: note.at ?? Date.now(), read: false }, ...notes];
-  });
+  }, strict);
   // The note is saved first; its id joins the delivered list after, so a stop in between cannot lose the alert.
   if (added) await change(async notes => {
     const seen = await deliveredIds();
