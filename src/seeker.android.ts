@@ -148,12 +148,14 @@ export async function signWalletSwap(owner: string, encoded: string) {
   return getBase64Decoder().decode(signed);
 }
 
-/** Whether this swap can be signed and sent by the wallet: only the trader signs it and the wallet can send. */
+/** Whether the wallet signs and sends this swap itself: only the trader signs it.
+ * Sending is mandatory for Mobile Wallet Adapter 2.0 wallets, and Phantom and Solflare change a swap when they
+ * sign it, so a swap that only the trader signs always goes to the wallet to sign and send. */
 export async function walletCanSend(owner: string, encoded: string) {
-  const authorization = await walletFor(owner);
+  await walletFor(owner);
   const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(encoded));
   const signers = Object.keys(transaction.signatures);
-  return authorization.capabilities.supportsSignAndSendTransactions && signers.length === 1 && signers[0] === owner;
+  return signers.length === 1 && signers[0] === owner;
 }
 
 /** The wallet signs and sends the swap itself (wallets such as Phantom add safety instructions when they sign).
@@ -172,9 +174,7 @@ export async function sendWalletSwap(owner: string, encoded: string) {
 }
 
 export async function prepareSolTransfer(owner: string, recipient: string, amount: bigint) {
-  const authorization = await walletFor(owner);
-  if (!authorization.capabilities.supportsSignAndSendTransactions)
-    throw new Error('This wallet does not support sending from NecTrader.');
+  await walletFor(owner);
 
   const payer = createNoopSigner(address(owner));
   const rpc = createSolanaRpc(process.env.EXPO_PUBLIC_SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');

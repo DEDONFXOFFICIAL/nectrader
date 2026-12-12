@@ -156,6 +156,8 @@ export default function PortfolioScreen() {
     if (!holdings) return;
     const { from, to } = pendingFollow;
     setPendingFollow(undefined);
+    // Without balances the sheet would show nothing to pay with; say so instead of opening it empty.
+    if (!holdings.rows) { setNotice((holdings.error ?? 'Could not load this wallet’s balances.') + ' Pull down to refresh, then follow again.'); return; }
     const held = Boolean(from) && assets.some(asset => asset.mint === from && Number(asset.balance) > 0);
     setTrade({ asset: to, side: 'buy', destination: to, payWith: held ? from : undefined });
     // connect and assets change every render; the follow only waits on the wallet and its balances.
