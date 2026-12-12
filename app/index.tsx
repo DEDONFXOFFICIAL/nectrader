@@ -250,11 +250,12 @@ export default function PortfolioScreen() {
     const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
     const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
     setBanner({ text, signature: receipt.signature });
-    writes.push(addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
+    void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
       detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
-        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true));
+        + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
     setRefresh(value => value + 1);
-    await Promise.allSettled(writes);
+    // The pending row stays until the entry is saved, so a failed write is tried again on the next launch.
+    await Promise.all(writes);
     await clearPendingSwap(receipt.signature);
   }
 
@@ -266,10 +267,14 @@ export default function PortfolioScreen() {
       for (const row of rows.filter(item => item.owner === owner)) {
         const result = await confirmSwap(row.signature, row.order, 20_000);
         if (!active) return;
-        if (result.status === 'complete') {
-          if (row.plan && row.side === 'sell') exitPlans.recordExecution(row.mint, row.signature);
-          await swapConfirmed({ ...row, fill: result.fill, entryPrice: result.entryPrice });
-        } else if (result.status === 'failed') await clearPendingSwap(row.signature);
+        try {
+          if (result.status === 'complete') {
+            if (row.plan && row.side === 'sell') await exitPlans.recordExecution(row.mint, row.signature);
+            await swapConfirmed({ ...row, fill: result.fill, entryPrice: result.entryPrice });
+          } else if (result.status === 'failed') await clearPendingSwap(row.signature);
+        } catch {
+          // Kept for the next launch.
+        }
       }
     });
     return () => { active = false; };
@@ -452,9 +457,9 @@ export default function PortfolioScreen() {
             }
             if (receipt?.side === 'sell' && trade.exitPlan && amount && receipt.mint === trade.asset.mint
               && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
-              exitPlans.recordExecution(receipt.mint, receipt.signature);
+              void exitPlans.recordExecution(receipt.mint, receipt.signature).catch(() => {});
             }
-            if (receipt) void swapConfirmed(receipt);
+            if (receipt) void swapConfirmed(receipt).catch(() => {});
             else setRefresh(value => value + 1);
           }} />
       )}

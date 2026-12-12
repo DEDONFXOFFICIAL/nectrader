@@ -180,7 +180,7 @@ export async function executeQuote(transaction: string, order: string) {
     const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
     const reason = typeof result?.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined;
     // Jupiter could not tell whether it landed: Solana decides.
-    if (result?.pending === true) return signature ? confirmSwap(signature, order) : { status: 'unknown' as const };
+    if (result?.pending === true) return signature ? { status: 'pending' as const, signature } : { status: 'unknown' as const };
     if (result?.failed === true) return { status: 'failed' as const, signature, reason };
     if (signature) return { status: 'complete' as const, signature, fill: fillOf(result?.fill), entryPrice: entryOf(result?.entryPrice) };
   } catch (error) {

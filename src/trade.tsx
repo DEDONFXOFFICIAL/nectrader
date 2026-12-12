@@ -46,7 +46,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   onDisconnected?: () => void;
 }) {
   const [side, setSide] = useState(initialSide);
-  const [wallets] = useState(() => assets.length ? assets : [solAsset]);
+  const [wallets] = useState(() => assets.some(item => item.mint === solMint) ? assets : [...assets, solAsset]);
   const [destinations, setDestinations] = useState(() => unique([...(destination && !holdingAction ? [{ ...destination, balance: '0' }] : []), asset, solAsset, usdcAsset, ...assets]));
   const [destinationMint, setDestinationMint] = useState('');
   const [selection, setSelection] = useState<{ pay?: string; receive?: string }>({});
@@ -171,7 +171,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       // A confirmed swap is cleared by the home screen once its receipt is written.
       const remember = (signature: string) => savePendingSwap({ signature, order: reviewed.order, owner, mint: paying.mint, amount: normalized,
         side, paySymbol: paying.symbol, receive: receiving && { mint: receiving.mint, symbol: receiving.symbol }, at: Date.now(),
-        plan: Boolean(exitPlan && presetAmount && Number(presetAmount) === Number(normalized)) });
+        plan: Boolean(exitPlan && paying.mint === asset.mint && presetAmount && Number(presetAmount) === Number(normalized)) });
       let sent: string | undefined;
       if (await walletCanSend(owner, reviewed.transaction)) {
         sending = true;
@@ -185,10 +185,16 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
         setBusy('submit');
         // The first signature names the transaction before Jupiter sends it.
         const bytes = new Uint8Array(getBase64Encoder().encode(signed));
-        sent = bytes[0] >= 1 && bytes.length > 65 ? getBase58Decoder().decode(bytes.slice(1, 65)) : undefined;
+        const first = bytes[0] >= 1 && bytes.length > 65 ? bytes.slice(1, 65) : undefined;
+        sent = first && first.some(byte => byte !== 0) ? getBase58Decoder().decode(first) : undefined;
         if (sent) await remember(sent);
-        result = await executeQuote(signed, reviewed.order);
-        if (result.status === 'rejected' && sent) await clearPendingSwap(sent);
+        const executed = await executeQuote(signed, reviewed.order);
+        if (executed.status === 'rejected' && sent) await clearPendingSwap(sent);
+        if (executed.status === 'pending') {
+          // Jupiter could not tell whether it landed: remember the transaction it named, then let Solana decide.
+          if (executed.signature !== sent) { if (sent) await clearPendingSwap(sent); sent = executed.signature; await remember(sent); }
+          result = await confirmSwap(sent, reviewed.order);
+        } else result = executed;
       }
       if (result.status === 'failed' && sent) await clearPendingSwap(sent);
       setQuote(undefined);

@@ -11,9 +11,9 @@ const plansKey = (owner: string) => 'nectrader:exit-plans:v2:' + owner;
 const entriesKey = (owner: string) => 'nectrader:entries:v1:' + owner;
 const countedKey = (owner: string) => 'nectrader:entries:counted:v1:' + owner;
 
-/** Runs an entry change once per transaction: a swap confirmed again after a restart is not counted twice. */
-async function once(owner: string, signature: string | undefined, work: () => Promise<void>) {
-  if (!signature) return work();
+/** Applies an entry change once per transaction. The entries and the transactions already counted are saved in one
+ * atomic write, so a swap confirmed again after a restart is never counted twice. A failed write throws. */
+async function once(owner: string, signature: string | undefined, change: (entries: Entries) => Entries | undefined) {
   let counted: string[] = [];
   try {
     const rows: unknown = JSON.parse((await AsyncStorage.getItem(countedKey(owner))) ?? '[]');
@@ -21,9 +21,12 @@ async function once(owner: string, signature: string | undefined, work: () => Pr
   } catch {
     // An unreadable ledger starts again.
   }
-  if (counted.includes(signature)) return;
-  await work();
-  await AsyncStorage.setItem(countedKey(owner), JSON.stringify([...counted, signature].slice(-200))).catch(() => {});
+  if (signature && counted.includes(signature)) return;
+  const next = change(await readEntries(owner));
+  const pairs: [string, string][] = [];
+  if (next) pairs.push([entriesKey(owner), JSON.stringify(next)]);
+  if (signature) pairs.push([countedKey(owner), JSON.stringify([...counted, signature].slice(-200))]);
+  if (pairs.length) await AsyncStorage.multiSet(pairs);
 }
 
 /** What the trader paid per token, in USD, from confirmed NecTrader buys (averaged over buys). */
@@ -88,33 +91,27 @@ export async function readEntries(owner: string): Promise<Entries> {
 
 /** Records a confirmed buy: the entry becomes the average price paid across NecTrader buys. */
 export function recordEntry(owner: string, mint: string, amount: string, price: number, signature?: string) {
-  return serial(() => once(owner, signature && 'buy:' + signature, () => writeEntry(owner, mint, amount, price)));
-}
-
-async function writeEntry(owner: string, mint: string, amount: string, price: number) {
-  const bought = Number(amount);
-  if (!validAddress(mint) || !positive(bought) || !positive(price)) return;
-  const entries = await readEntries(owner);
-  const before = entries[mint];
-  const total = (before?.amount ?? 0) + bought;
-  entries[mint] = { price: ((before ? before.price * before.amount : 0) + price * bought) / total, amount: total, at: Date.now() };
-  await AsyncStorage.setItem(entriesKey(owner), JSON.stringify(entries)).catch(() => {});
+  return serial(() => once(owner, signature && 'buy:' + signature, entries => {
+    const bought = Number(amount);
+    if (!validAddress(mint) || !positive(bought) || !positive(price)) return undefined;
+    const before = entries[mint];
+    const total = (before?.amount ?? 0) + bought;
+    return { ...entries, [mint]: { price: ((before ? before.price * before.amount : 0) + price * bought) / total, amount: total, at: Date.now() } };
+  }));
 }
 
 /** Records a confirmed sell: the tracked position shrinks, and its entry is forgotten once it is gone. */
 export function reduceEntry(owner: string, mint: string, amount: string, signature?: string) {
-  return serial(() => once(owner, signature && 'sell:' + signature, () => shrinkEntry(owner, mint, amount)));
-}
-
-async function shrinkEntry(owner: string, mint: string, amount: string) {
-  const sold = Number(amount);
-  const entries = await readEntries(owner);
-  const before = entries[mint];
-  if (!before || !positive(sold)) return;
-  const left = before.amount - sold;
-  if (left <= before.amount * 0.001) delete entries[mint];
-  else entries[mint] = { ...before, amount: left };
-  await AsyncStorage.setItem(entriesKey(owner), JSON.stringify(entries)).catch(() => {});
+  return serial(() => once(owner, signature && 'sell:' + signature, entries => {
+    const sold = Number(amount);
+    const before = entries[mint];
+    if (!before || !positive(sold)) return undefined;
+    const next = { ...entries };
+    const left = before.amount - sold;
+    if (left <= before.amount * 0.001) delete next[mint];
+    else next[mint] = { ...before, amount: left };
+    return next;
+  }));
 }
 
 /** Reads current prices for every waiting plan and notifies once when a target is reached. Also runs in the background. */
@@ -191,12 +188,15 @@ export function useExitPlans(owner: string | undefined) {
     return () => { clearInterval(timer); subscription.remove(); };
   }, [owner, waiting, reload]);
 
-  const commit = useCallback((update: (plans: ExitPlan[]) => ExitPlan[]) => {
-    if (!owner) return;
-    writes.current = serial(async () => {
+  // Returns the write; only a caller that waits on it (swap recovery) sees a failure.
+  const commit = useCallback((update: (plans: ExitPlan[]) => ExitPlan[], strict = false) => {
+    if (!owner) return Promise.resolve();
+    const run = serial(async () => {
       const next = update(await readPlans(owner));
       await AsyncStorage.setItem(plansKey(owner), JSON.stringify(next));
-    }).then(() => reload(owner)).catch(() => setError('Exit plan changes could not be saved.'));
+    });
+    writes.current = run.then(() => reload(owner)).catch(() => setError('Exit plan changes could not be saved.'));
+    return strict ? run : run.catch(() => {});
   }, [owner, reload]);
 
   return {
@@ -207,7 +207,7 @@ export function useExitPlans(owner: string | undefined) {
     }),
     remove: (mint: string) => commit(rows => rows.filter(plan => plan.mint !== mint)),
     recordExecution: (mint: string, signature: string) => commit(rows => rows.map(plan =>
-      plan.mint === mint && plan.hit ? { ...plan, execution: { signature, at: Date.now() } } : plan)),
+      plan.mint === mint && plan.hit ? { ...plan, execution: { signature, at: Date.now() } } : plan), true),
     recordEntry: async (mint: string, amount: string, price: number, signature?: string) => {
       if (!owner) return;
       await recordEntry(owner, mint, amount, price, signature);
