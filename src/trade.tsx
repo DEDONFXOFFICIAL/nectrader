@@ -3,10 +3,10 @@ import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
+import { confirmSwap, executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
-import { signWalletSwap, walletLost, walletProblem } from './seeker';
+import { sendWalletSwap, signWalletSwap, walletCanSend, walletLost, walletProblem } from './seeker';
 import { body, colors, display, strong } from './theme';
 
 const unique = (assets: Asset[]) => assets.filter((asset, index) => assets.findIndex(item => item.mint === asset.mint) === index);
@@ -39,7 +39,8 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
 export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, destination, payWith, onClose, onSettled, onDisconnected }: {
   asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string;
   destination?: Pick<Asset, 'mint' | 'name' | 'symbol' | 'logo'>; payWith?: string; onClose: () => void;
-  onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill }) => void;
+  onSettled: (receipt?: { signature: string; mint: string; amount: string; side: Side; fill?: Fill; entryPrice?: number;
+    paySymbol: string; receive?: Pick<Asset, 'mint' | 'symbol'> }) => void;
   onDisconnected?: () => void;
 }) {
   const [side, setSide] = useState(initialSide);
@@ -160,17 +161,28 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     setNotice('');
     setBusy('wallet');
     try {
-      const signed = await signWalletSwap(owner, reviewed.transaction);
-      if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');
-      setBusy('submit');
-      const result = await executeQuote(signed, reviewed.order);
+      // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
+      // sent by the wallet itself, then confirmed on Solana. Other swaps go back to Jupiter to send.
+      let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
+      if (reviewed.selfSend && await walletCanSend(owner, reviewed.transaction)) {
+        const signature = await sendWalletSwap(owner, reviewed.transaction);
+        setBusy('submit');
+        result = await confirmSwap(signature, reviewed.order);
+      } else {
+        const signed = await signWalletSwap(owner, reviewed.transaction);
+        if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');
+        setBusy('submit');
+        result = await executeQuote(signed, reviewed.order);
+      }
       setQuote(undefined);
       switch (result.status) {
         case 'complete':
-          setFinished({ signature: result.signature });
-          setNotice('Jupiter completed the swap. Your balances are refreshing.');
-          onSettled({ signature: result.signature, mint: paying.mint, amount: normalized, side, fill: result.fill });
-          break;
+          // Confirmed on Solana: report exactly what happened and go back to where the swap started.
+          onSettled({ signature: result.signature, mint: paying.mint, amount: normalized, side, fill: result.fill,
+            entryPrice: result.entryPrice, paySymbol: paying.symbol, receive: receiving && { mint: receiving.mint, symbol: receiving.symbol } });
+          pending.current = false;
+          onClose();
+          return;
         case 'failed':
           setFinished({ signature: result.signature });
           setNotice(result.reason ? `The swap failed: ${result.reason}` : 'The swap failed on chain. Nothing left your wallet except the network fee. Try again with a fresh quote.');
@@ -180,8 +192,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           setNotice(result.message);
           break;
         case 'unknown':
-          setFinished({});
-          setNotice('The swap status is unknown. Check your wallet activity before trying again.');
+          setFinished({ signature: 'signature' in result ? result.signature : undefined });
+          setNotice('Solana has not confirmed the swap yet. Check your wallet activity before trying again.');
           onSettled();
           break;
       }
@@ -262,7 +274,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
               onPress={() => { Keyboard.dismiss(); void approve(); }}
               style={[styles.primary, (locked || !canReview) && styles.disabled]}>
               <Text style={styles.primaryText}>{!amountValid ? 'Enter an amount' : !hasFunds ? `Not enough ${paying.symbol}` :
-                busy === 'wallet' ? 'Approve in your wallet…' : busy === 'submit' ? 'Confirming swap…' :
+                busy === 'wallet' ? 'Approve in your wallet…' : busy === 'submit' ? 'Confirming on Solana…' :
                   busy === 'quote' && !quote ? 'Getting the best price…' : side === 'buy' && !holdingAction ? `Follow into ${receiving?.symbol ?? 'token'}`
                     : `Swap to ${receiving?.symbol ?? 'token'}`}</Text>
             </Pressable>}

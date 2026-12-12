@@ -2,18 +2,35 @@
   "expo": {
     "name": "NecTrader",
     "slug": "nectrader",
-    "version": "1.0.14",
+    "version": "1.0.15",
     "orientation": "portrait",
     "scheme": "nektrader",
     "userInterfaceStyle": "dark",
-    "icon": "./assets/nek-mark.png",
+    "icon": "./assets/icon.png",
     "android": {
       "package": "com.necflow.nektrader",
-      "versionCode": 15,
+      "versionCode": 16,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/nek-mark.png",
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#121214"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "www.necflow.xyz",
+              "pathPrefix": "/follow"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "web": {
       "output": "static",
@@ -49,7 +66,10 @@
       [
         "expo-notifications",
         {
-          "color": "#FFDA4D"
+          "color": "#FFDA4D",
+          "sounds": [
+            "./assets/sounds/necflow_alert.mp3"
+          ]
         }
       ],
       "expo-status-bar"

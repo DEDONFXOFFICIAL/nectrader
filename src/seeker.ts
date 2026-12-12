@@ -12,6 +12,14 @@ export async function signWalletSwap(_owner: string, _encoded: string): Promise<
 
 export async function disconnectWallet() {}
 
+export async function walletCanSend(_owner: string, _encoded: string) {
+  return false;
+}
+
+export async function sendWalletSwap(_owner: string, _encoded: string): Promise<string> {
+  throw new Error('Open NecTrader on Android to approve a swap.');
+}
+
 export async function prepareSolTransfer(_owner: string, _recipient: string, _amount: bigint): Promise<{ bytes: Uint8Array; minContextSlot: number }> {
   throw new Error('Open NecTrader on Seeker to send SOL.');
 }

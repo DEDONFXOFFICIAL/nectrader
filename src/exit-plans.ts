@@ -1,161 +1,167 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { getPressure, getWeeklyOutcome, validAddress, type Pressure, type WeeklyOutcome } from './data';
+import { getPrices, validAddress } from './data';
+import { addNote } from './inbox';
 
-const intervalMs = 60_000;
-const maximumGap = intervalMs * 2;
-const holdMs = 30 * intervalMs;
 const amountPattern = /^\d{1,20}(\.\d{1,9})?$/;
+const checkEvery = 60_000;
+const ownerKey = 'nectrader:exit-owner';
+const plansKey = (owner: string) => 'nectrader:exit-plans:v2:' + owner;
+const entriesKey = (owner: string) => 'nectrader:entries:v1:' + owner;
 
+/** What the trader paid per token, in USD, from confirmed NecTrader buys (averaged over buys). */
+export type Entry = { price: number; amount: number; at: number };
+export type Entries = Record<string, Entry>;
+
+/** A price exit: notify when the price rises to the take-profit or falls to the stop-loss, measured from the entry. */
 export type ExitPlan = {
-  mint: string; threshold: number; amount: string; createdAt: number;
-  score?: number; lastAt?: number; lowSince?: number; triggeredAt?: number;
-  outcome?: WeeklyOutcome;
+  mint: string; symbol: string; amount: string; createdAt: number;
+  entry: number; entrySource: 'swap' | 'market';
+  takeProfit?: number; stopLoss?: number;
+  lastPrice?: number; lastAt?: number;
+  hit?: { kind: 'take-profit' | 'stop-loss'; price: number; at: number };
   execution?: { signature: string; at: number };
 };
-type SavedPlans = { owner: string; plans: ExitPlan[] };
+
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 function readPlan(value: unknown): value is ExitPlan {
-  if (!value || typeof value !== 'object') return false;
   const plan = value as ExitPlan;
-  return typeof plan.mint === 'string' && validAddress(plan.mint)
-    && Number.isInteger(plan.threshold) && plan.threshold >= 0 && plan.threshold <= 100
+  return Boolean(plan) && typeof plan.mint === 'string' && validAddress(plan.mint) && typeof plan.symbol === 'string'
     && typeof plan.amount === 'string' && amountPattern.test(plan.amount) && Number(plan.amount) > 0
-    && Number.isFinite(plan.createdAt)
-    && [plan.score, plan.lastAt, plan.lowSince, plan.triggeredAt].every(value => value === undefined || Number.isFinite(value))
-    && (plan.outcome === undefined || (plan.outcome && [plan.outcome.change, plan.outcome.from, plan.outcome.to].every(Number.isFinite)))
-    && (plan.execution === undefined || (plan.execution && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(plan.execution.signature)
-      && Number.isFinite(plan.execution.at)));
+    && Number.isFinite(plan.createdAt) && positive(plan.entry) && (plan.entrySource === 'swap' || plan.entrySource === 'market')
+    && (plan.takeProfit === undefined || positive(plan.takeProfit)) && (plan.stopLoss === undefined || (positive(plan.stopLoss) && plan.stopLoss < 100))
+    && (plan.takeProfit !== undefined || plan.stopLoss !== undefined);
 }
 
-export function observePlan(plan: ExitPlan, reading: Pressure | null, now = Date.now()): ExitPlan {
-  if (plan.triggeredAt) return plan;
-  if (!reading || reading.coverage !== 'pool' || reading.basis !== 'usd'
-    || typeof reading.score !== 'number' || !Number.isFinite(reading.score)
-    || !Number.isFinite(reading.asOf) || reading.asOf > now + intervalMs || now - reading.asOf > maximumGap) {
-    return plan.lowSince === undefined ? plan : { ...plan, lowSince: undefined };
+export const targets = (plan: Pick<ExitPlan, 'entry' | 'takeProfit' | 'stopLoss'>) => ({
+  up: plan.takeProfit === undefined ? undefined : plan.entry * (1 + plan.takeProfit / 100),
+  down: plan.stopLoss === undefined ? undefined : plan.entry * (1 - plan.stopLoss / 100),
+});
+
+export const priceText = (price: number) => '$' + (price >= 1 ? price.toLocaleString('en-US', { maximumFractionDigits: 4 })
+  : price.toPrecision(4).replace(/0+$/, '').replace(/\.$/, ''));
+
+async function readPlans(owner: string) {
+  try {
+    const rows: unknown = JSON.parse((await AsyncStorage.getItem(plansKey(owner))) ?? '[]');
+    return Array.isArray(rows) ? rows.filter(readPlan) : [];
+  } catch {
+    return [];
   }
-  if (reading.asOf < plan.createdAt || (plan.lastAt !== undefined && reading.asOf <= plan.lastAt)) return plan;
-  const continuous = plan.lastAt !== undefined && reading.asOf - plan.lastAt <= maximumGap;
-  const lowSince = reading.score < plan.threshold
-    ? (continuous ? plan.lowSince : undefined) ?? reading.asOf : undefined;
-  return {
-    ...plan, score: reading.score, lastAt: reading.asOf, lowSince,
-    triggeredAt: lowSince !== undefined && reading.asOf - lowSince >= holdMs ? reading.asOf : undefined,
-  };
+}
+
+export async function readEntries(owner: string): Promise<Entries> {
+  try {
+    const rows = JSON.parse((await AsyncStorage.getItem(entriesKey(owner))) ?? '{}') as Entries;
+    return Object.fromEntries(Object.entries(rows ?? {}).filter(([mint, row]) =>
+      validAddress(mint) && positive(row?.price) && positive(row?.amount) && Number.isFinite(row?.at)));
+  } catch {
+    return {};
+  }
+}
+
+/** Records a confirmed buy: the entry becomes the average price paid across NecTrader buys. */
+export async function recordEntry(owner: string, mint: string, amount: string, price: number) {
+  const bought = Number(amount);
+  if (!validAddress(mint) || !positive(bought) || !positive(price)) return;
+  const entries = await readEntries(owner);
+  const before = entries[mint];
+  const total = (before?.amount ?? 0) + bought;
+  entries[mint] = { price: ((before ? before.price * before.amount : 0) + price * bought) / total, amount: total, at: Date.now() };
+  await AsyncStorage.setItem(entriesKey(owner), JSON.stringify(entries)).catch(() => {});
+}
+
+/** Reads current prices for every waiting plan and notifies once when a target is reached. Also runs in the background. */
+export async function checkPricePlans(owner?: string) {
+  const who = owner ?? await AsyncStorage.getItem(ownerKey).catch(() => null);
+  if (!who) return [];
+  const plans = await readPlans(who);
+  const waiting = plans.filter(plan => !plan.hit);
+  if (!waiting.length) return plans;
+  const prices = await getPrices(waiting.map(plan => plan.mint)).catch(() => null);
+  if (!prices) return plans;
+  const now = Date.now();
+  const next = plans.map(plan => {
+    const price = prices.get(plan.mint);
+    if (plan.hit || !price) return plan;
+    const { up, down } = targets(plan);
+    const kind = up !== undefined && price >= up ? 'take-profit' : down !== undefined && price <= down ? 'stop-loss' : undefined;
+    return { ...plan, lastPrice: price, lastAt: now, ...(kind && { hit: { kind, price, at: now } }) };
+  });
+  await AsyncStorage.setItem(plansKey(who), JSON.stringify(next)).catch(() => {});
+  for (const plan of next) {
+    if (!plan.hit || plans.find(item => item.mint === plan.mint)?.hit) continue;
+    const change = (plan.hit.price / plan.entry - 1) * 100;
+    const label = plan.hit.kind === 'take-profit' ? 'take-profit' : 'stop-loss';
+    await addNote({
+      id: `price:${plan.mint}:${plan.createdAt}`, kind: 'price', mint: plan.mint,
+      title: `${plan.symbol} reached your ${label}`,
+      body: `${plan.symbol} is at ${priceText(plan.hit.price)}, ${change >= 0 ? '+' : ''}${change.toFixed(1)}% from your entry.`,
+      detail: `Your exit plan for ${plan.symbol} was set from an entry of ${priceText(plan.entry)}${plan.entrySource === 'swap' ? ', the price you paid in NecTrader' : ', the market price when you saved it'}. `
+        + `The ${label} target was ${priceText(plan.hit.kind === 'take-profit' ? targets(plan).up! : targets(plan).down!)}, and CoinGecko now shows ${priceText(plan.hit.price)}. `
+        + `Open Exit plans to review a sell of ${plan.amount} ${plan.symbol}. Nothing is sold until you approve it in your wallet.`,
+    });
+  }
+  return next;
 }
 
 export function useExitPlans(owner: string | undefined) {
-  const [data, setData] = useState<SavedPlans>();
+  const [state, setState] = useState<{ owner: string; plans: ExitPlan[]; entries: Entries }>();
   const [error, setError] = useState('');
-  const current = useRef<SavedPlans | undefined>(undefined);
-  const writes = useRef<Promise<void>>(Promise.resolve());
+  const writes = useRef(Promise.resolve());
+
+  const reload = useCallback(async (who: string) => {
+    const [plans, entries] = await Promise.all([readPlans(who), readEntries(who)]);
+    setState({ owner: who, plans, entries });
+  }, []);
 
   useEffect(() => {
     if (!owner) return;
-    let active = true;
     setError('');
-    void writes.current.then(() => AsyncStorage.getItem('nectrader:exit-plans:v1:' + owner)).then(raw => {
-      if (!active) return;
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      const next = { owner, plans: Array.isArray(parsed) ? parsed.filter(readPlan) : [] };
-      current.current = next;
-      setData(next);
-    }).catch(() => { if (active) setError('Saved exit plans could not be read.'); });
-    return () => { active = false; };
-  }, [owner]);
+    void AsyncStorage.setItem(ownerKey, owner).catch(() => {});
+    void reload(owner).catch(() => setError('Saved exit plans could not be read.'));
+  }, [owner, reload]);
+
+  const plans = state && state.owner === owner ? state.plans : [];
+  const waiting = plans.some(plan => !plan.hit);
+  useEffect(() => {
+    if (!owner || !waiting) return;
+    let running = false;
+    const tick = () => {
+      if (running || AppState.currentState !== 'active') return;
+      running = true;
+      void checkPricePlans(owner).then(() => reload(owner)).catch(() => {}).finally(() => { running = false; });
+    };
+    tick();
+    const timer = setInterval(tick, checkEvery);
+    const subscription = AppState.addEventListener('change', next => { if (next === 'active') tick(); });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [owner, waiting, reload]);
 
   const commit = useCallback((update: (plans: ExitPlan[]) => ExitPlan[]) => {
-    if (!owner || current.current?.owner !== owner) return;
-    const plans = update(current.current.plans);
-    if (plans === current.current.plans) return;
-    const next = { owner, plans };
-    current.current = next;
-    setData(next);
-    writes.current = writes.current.catch(() => {}).then(
-      () => AsyncStorage.setItem('nectrader:exit-plans:v1:' + owner, JSON.stringify(plans)),
-    ).catch(() => { if (current.current?.owner === owner) setError('Exit plan changes could not be saved.'); });
-  }, [owner]);
-
-  const plans = data?.owner === owner ? data?.plans ?? [] : [];
-  const pending = plans.filter(plan => !plan.triggeredAt).map(plan => plan.mint).sort().join(',');
-  const reports = plans.flatMap(plan => plan.triggeredAt && !plan.outcome ? [plan.mint + ':' + plan.triggeredAt] : []).sort().join(',');
-  useEffect(() => {
-    if (!reports) return;
-    let controller: AbortController | undefined;
-    async function checkReports() {
-      if (controller || AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-      const run = new AbortController();
-      controller = run;
-      for (const report of reports.split(',')) {
-        if (run.signal.aborted) break;
-        const [mint, timestamp] = report.split(':');
-        const outcome = await getWeeklyOutcome(mint, Number(timestamp), run.signal).catch(() => null);
-        if (outcome && !run.signal.aborted) commit(plans => plans.map(plan =>
-          plan.mint === mint && plan.triggeredAt === Number(timestamp) ? { ...plan, outcome } : plan));
-      }
-      if (controller === run) controller = undefined;
-    }
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void checkReports();
-      else { controller?.abort(); controller = undefined; }
-    });
-    const timer = setInterval(() => void checkReports(), 60 * intervalMs);
-    void checkReports();
-    return () => { controller?.abort(); subscription.remove(); clearInterval(timer); };
-  }, [commit, reports]);
-
-  useEffect(() => {
-    if (!pending) return;
-    let controller: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
-    const mints = pending.split(',');
-    async function tick() {
-      if (AppState.currentState === 'background' || AppState.currentState === 'inactive' || disposed || controller) return;
-      const run = new AbortController();
-      controller = run;
-      const outcomes = new Map<string, Pressure | null>();
-      let next = 0;
-      await Promise.all(Array.from({ length: Math.min(3, mints.length) }, async () => {
-        while (next < mints.length && !run.signal.aborted) {
-          const mint = mints[next++];
-          const reading = await getPressure(mint, run.signal).catch(() => null);
-          if (!run.signal.aborted) outcomes.set(mint, reading);
-        }
-      }));
-      if (controller !== run) return;
-      controller = undefined;
-      if (disposed || run.signal.aborted) return;
-      commit(plans => {
-        const updated = plans.map(plan => outcomes.has(plan.mint) ? observePlan(plan, outcomes.get(plan.mint) ?? null) : plan);
-        return updated.some((plan, index) => plan !== plans[index]) ? updated : plans;
-      });
-      timer = setTimeout(() => void tick(), intervalMs);
-    }
-    const subscription = AppState.addEventListener('change', state => {
-      if (timer) clearTimeout(timer);
-      if (state === 'active') void tick();
-      else {
-        controller?.abort();
-        controller = undefined;
-        commit(plans => plans.some(plan => !plan.triggeredAt && plan.lowSince !== undefined)
-          ? plans.map(plan => plan.triggeredAt ? plan : { ...plan, lowSince: undefined }) : plans);
-      }
-    });
-    void tick();
-    return () => { disposed = true; subscription.remove(); controller?.abort(); if (timer) clearTimeout(timer); };
-  }, [commit, pending]);
+    if (!owner) return;
+    writes.current = writes.current.catch(() => {}).then(async () => {
+      const next = update(await readPlans(owner));
+      await AsyncStorage.setItem(plansKey(owner), JSON.stringify(next));
+      await reload(owner);
+    }).catch(() => setError('Exit plan changes could not be saved.'));
+  }, [owner, reload]);
 
   return {
-    plans, ready: Boolean(owner && data?.owner === owner), error,
-    save: (mint: string, threshold: number, amount: string) => commit(plans => {
-      const plan = { mint, threshold, amount, createdAt: Date.now() };
-      return readPlan(plan) ? [...plans.filter(item => item.mint !== mint), plan] : plans;
+    plans, entries: state && state.owner === owner ? state.entries : {}, ready: Boolean(owner && state?.owner === owner), error,
+    save: (plan: Omit<ExitPlan, 'createdAt'>) => commit(rows => {
+      const next = { ...plan, createdAt: Date.now() };
+      return readPlan(next) ? [...rows.filter(item => item.mint !== plan.mint), next] : rows;
     }),
-    remove: (mint: string) => commit(plans => plans.filter(plan => plan.mint !== mint)),
-    recordExecution: (mint: string, signature: string) => commit(plans => plans.map(plan =>
-      plan.mint === mint && plan.triggeredAt ? { ...plan, execution: { signature, at: Date.now() } } : plan)),
+    remove: (mint: string) => commit(rows => rows.filter(plan => plan.mint !== mint)),
+    recordExecution: (mint: string, signature: string) => commit(rows => rows.map(plan =>
+      plan.mint === mint && plan.hit ? { ...plan, execution: { signature, at: Date.now() } } : plan)),
+    recordEntry: async (mint: string, amount: string, price: number) => {
+      if (!owner) return;
+      await recordEntry(owner, mint, amount, price);
+      await reload(owner);
+    },
   };
 }

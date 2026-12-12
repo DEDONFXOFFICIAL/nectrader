@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type * as BackgroundTaskModule from 'expo-background-task';
-import type * as NotificationsModule from 'expo-notifications';
-import type * as TaskManagerModule from 'expo-task-manager';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import { request, validAddress } from './data';
+import { checkPricePlans } from './exit-plans';
+import { addNote } from './inbox';
+import { allowNotifications, native } from './notify';
 
 /** A token whose community the phone watches: a new destination for its sellers raises a notification. */
 export type Watch = {
@@ -19,29 +19,10 @@ export type Watch = {
 type Report = { rows?: { mint?: string; symbol?: string; count?: number }[] };
 
 const storageKey = 'nectrader:watch:v1';
-const taskName = 'nectrader-watch-destinations';
-const channel = 'watched-communities';
+export const taskName = 'nectrader-watch-destinations';
 export const maxWatches = 6;
 // Foreground checks; the background task runs on Android's own schedule (at least every 30 minutes).
 const foregroundEvery = 10 * 60_000;
-
-type Natives = { Notifications: typeof NotificationsModule; BackgroundTask: typeof BackgroundTaskModule; TaskManager: typeof TaskManagerModule };
-let natives: Natives | null | undefined;
-/** The notification and background modules, loaded on first use. If a phone cannot load them,
- * NecTrader still opens and works; only watch alerts are off. */
-function native(): Natives | null {
-  if (natives !== undefined) return natives;
-  try {
-    natives = {
-      Notifications: require('expo-notifications') as typeof NotificationsModule,
-      BackgroundTask: require('expo-background-task') as typeof BackgroundTaskModule,
-      TaskManager: require('expo-task-manager') as typeof TaskManagerModule,
-    };
-  } catch {
-    natives = null;
-  }
-  return natives;
-}
 
 export async function readWatches(): Promise<Watch[]> {
   try {
@@ -60,23 +41,8 @@ function getReport(mint: string) {
   }, 58_000);
 }
 
-/** Asks once for permission to notify, and sets up the Android channel. */
-export async function allowNotifications() {
-  const Notifications = native()?.Notifications;
-  if (!Notifications) return false;
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(channel, {
-      name: 'Watched communities', description: 'When a watched community moves into a new token',
-      importance: Notifications.AndroidImportance.HIGH,
-    });
-  }
-  const current = await Notifications.getPermissionsAsync();
-  if (current.granted) return true;
-  if (!current.canAskAgain) return false;
-  return (await Notifications.requestPermissionsAsync()).granted;
-}
-
-async function startBackgroundChecks() {
+/** Background checks for watched communities and exit-plan prices, on Android's schedule (about every 30 minutes). */
+export async function startBackgroundChecks() {
   try {
     const { TaskManager, BackgroundTask } = native() ?? {};
     if (!TaskManager || !BackgroundTask) return;
@@ -105,14 +71,13 @@ export async function checkWatches(): Promise<Watch[]> {
     const symbol = first.symbol ?? first.mint.slice(0, 4) + '…';
     watch.latest = { mint: first.mint, symbol, at: Date.now() };
     const more = fresh.length > 1 ? ` and ${fresh.length - 1} more` : '';
-    await native()?.Notifications.scheduleNotificationAsync({
-      content: {
-        title: `${watch.symbol} community → ${symbol}`,
-        body: `Members of the ${watch.symbol} community moved into ${symbol}${more}.`,
-        data: { mint: watch.mint },
-      },
-      trigger: Platform.OS === 'android' ? { channelId: channel } : null,
-    }).catch(() => {});
+    const names = fresh.slice(0, 3).map(row => row.symbol ?? row.mint.slice(0, 4) + '…').join(', ');
+    await addNote({
+      id: `community:${watch.mint}:${first.mint}:${Math.floor(Date.now() / 3_600_000)}`, kind: 'community', mint: watch.mint,
+      title: `${watch.symbol} community → ${symbol}`,
+      body: `Members of the ${watch.symbol} community moved into ${symbol}${more}.`,
+      detail: `NecFlow followed recent members of the ${watch.symbol} community who sold. Some of them have now bought ${names}${fresh.length > 3 ? ' and others' : ''} for the first time since you started watching. Open ${watch.symbol} to see where the community is going and follow if you want to.`,
+    });
   }
   if (changed) await writeWatches(rows);
   return rows;
@@ -126,7 +91,7 @@ try {
   });
   modules?.TaskManager.defineTask(taskName, async () => {
     try {
-      await checkWatches();
+      await Promise.allSettled([checkWatches(), checkPricePlans()]);
       return modules.BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return modules.BackgroundTask.BackgroundTaskResult.Failed;
@@ -137,7 +102,7 @@ try {
 }
 
 /** The phone's watchlist, with foreground checks while NecTrader is open. */
-export function useWatches(onOpen: (mint: string) => void) {
+export function useWatches(onOpen: (mint: string) => void, onNote?: (id: string) => void) {
   const [watches, setWatches] = useState<Watch[]>([]);
 
   useEffect(() => {
@@ -159,13 +124,14 @@ export function useWatches(onOpen: (mint: string) => void) {
     let tapped: { remove: () => void } | undefined;
     try {
       const Notifications = native()?.Notifications;
-      tapped = Notifications?.addNotificationResponseReceivedListener(response => {
-        const mint = response.notification.request.content.data?.mint;
-        if (typeof mint === 'string' && validAddress(mint)) onOpen(mint);
-      });
+      // A tap on a NecTrader notification opens its brief in the inbox; older alerts open the token.
+      const open = (data?: Record<string, unknown>) => {
+        if (typeof data?.note === 'string' && onNote) onNote(data.note);
+        else if (typeof data?.mint === 'string' && validAddress(data.mint)) onOpen(data.mint);
+      };
+      tapped = Notifications?.addNotificationResponseReceivedListener(response => open(response.notification.request.content.data));
       void Notifications?.getLastNotificationResponseAsync().then(response => {
-        const mint = response?.notification.request.content.data?.mint;
-        if (active && typeof mint === 'string' && validAddress(mint)) onOpen(mint);
+        if (active && response) open(response.notification.request.content.data);
       }).catch(() => {});
     } catch {
       // No notification taps on this phone.
@@ -194,7 +160,6 @@ export function useWatches(onOpen: (mint: string) => void) {
     const rows = (await readWatches()).filter(row => row.mint !== mint);
     await writeWatches(rows);
     setWatches(rows);
-    if (!rows.length) await native()?.BackgroundTask.unregisterTaskAsync(taskName).catch(() => {});
   }, []);
 
   return { watches, add, remove };

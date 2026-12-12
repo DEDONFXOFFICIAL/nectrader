@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { getWeeklyOutcome, validAddress, type Asset, type Fill, type WeeklyOutcome } from './data';
+import { getWeeklyOutcome, solMint, usdcMint, validAddress, type Asset, type Fill, type WeeklyOutcome } from './data';
 import { getCapacity, getRotation, type Capacity, type Evidence, type Reading } from './research-data';
 
 const minute = 60_000;
@@ -50,7 +50,10 @@ export function useDecisionReplay(owner: string | undefined, assets: Asset[], en
   assetsRef.current = assets;
   const work = useRef(Promise.resolve());
   const ledger = state?.owner === owner ? state?.ledger : undefined;
-  const watching = (ledger?.watched ?? []).filter(mint => assets.some(asset => asset.mint === mint)).join(',');
+  // Without a hand-picked list, the most valuable token holdings (not SOL or stablecoins) are watched for rotation alerts.
+  const picked = ledger?.watched.length ? ledger.watched
+    : assets.filter(asset => asset.mint !== solMint && asset.mint !== usdcMint).slice(0, watchLimit).map(asset => asset.mint);
+  const watching = picked.filter(mint => assets.some(asset => asset.mint === mint)).join(',');
 
   useEffect(() => {
     latest.current = undefined;

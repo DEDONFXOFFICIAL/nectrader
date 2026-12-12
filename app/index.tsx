@@ -10,14 +10,14 @@ import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import ArrowUpFromLine from 'lucide-react-native/icons/arrow-up-from-line';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import LogOut from 'lucide-react-native/icons/log-out';
-import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import Bell from 'lucide-react-native/icons/bell';
+import CircleCheck from 'lucide-react-native/icons/circle-check';
 import ScanQrCode from 'lucide-react-native/icons/scan-qr-code';
-import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import WalletCards from 'lucide-react-native/icons/wallet-cards';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { findToken, getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, validAddress, withinBalance, type Asset, type Side } from '../src/data';
+import { findToken, getHoldings, shortAddress, solAsset, solMint, tokenIcon, units, usd, usdcMint, validAddress, withinBalance, type Asset, type Side } from '../src/data';
 import { useDecisionReplay } from '../src/decision-replay';
 import { ExitPlanPanel } from '../src/exit-plan-panel';
 import { useExitPlans } from '../src/exit-plans';
@@ -26,17 +26,22 @@ import { Intro, Mark } from '../src/intro';
 import { MigrationPicker, type PickerToken } from '../src/migration-picker';
 import { PositionBrief } from '../src/position';
 import { QrScanner } from '../src/qr-scanner';
-import { ResearchPanel } from '../src/research-panels';
+import { addNote, useInbox, type Note } from '../src/inbox';
+import { InboxSheet } from '../src/inbox-sheet';
+import { NecAIChat } from '../src/nec-ai-chat';
+import { allowNotifications } from '../src/notify';
 import { readScan } from '../src/scan';
 import { connectWallet, disconnectWallet, restoreWallet, walletProblem } from '../src/seeker';
-import { useWatches } from '../src/watch';
+import { startBackgroundChecks, useWatches } from '../src/watch';
 import { WatchList } from '../src/watch-list';
 import { body, colors, display, strong } from '../src/theme';
 import { Trade } from '../src/trade';
 import { WalletTransfer, type TransferMode } from '../src/transfer';
 
 // Migrate leads: following observed sellers is NecTrader's core action. It also works without a wallet.
-const sections = ['Migrate', 'Wallet', 'Research', 'Exit plans'] as const;
+const sections = ['Migrate', 'Wallet', 'Nec AI', 'Exit plans'] as const;
+// Balances refresh on their own while the app is open.
+const refreshEvery = 30_000;
 
 function TokenMark({ asset }: { asset: Asset }) {
   const image = tokenIcon(asset.mint, asset.logo);
@@ -66,6 +71,10 @@ export default function PortfolioScreen() {
   const [connecting, setConnecting] = useState(false);
   const connection = useRef(false);
   const [refresh, setRefresh] = useState(0);
+  const [pulling, setPulling] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState<{ opened?: string }>();
+  const [banner, setBanner] = useState<{ text: string; signature: string }>();
+  const inbox = useInbox();
   const [holds, setHolds] = useState<{ owner: string; rows?: Asset[]; partial?: boolean; error?: string }>();
   const [section, setSection] = useState<(typeof sections)[number]>('Migrate');
   const [guest, setGuest] = useState(false);
@@ -81,15 +90,13 @@ export default function PortfolioScreen() {
   const sol = assets.find(asset => asset.mint === solMint);
   const exitPlans = useExitPlans(owner);
   const replay = useDecisionReplay(owner, assets, !intro);
-  const alertCount = replay.decisions.filter(item => item.status === 'new').length;
-  const latestAlert = replay.decisions.find(item => item.status === 'new');
   const tabs = owner ? sections : (['Migrate'] as const);
 
   // A NecFlow follow code (scanned in the app, or opened as nektrader://follow?from=&to=) shows that token's community,
   // then follows into the destination once a wallet is connected.
   const link = useLocalSearchParams<{ from?: string; to?: string; watch?: string }>();
   const openWatched = useRef<(mint: string) => void>(() => {});
-  const watchlist = useWatches(mint => openWatched.current(mint));
+  const watchlist = useWatches(mint => openWatched.current(mint), id => setInboxOpen({ opened: id }));
   const [watchMessage, setWatchMessage] = useState('');
   // A NecFlow watch code: save the community on this phone and show it.
   const startWatch = useCallback((from: string, to?: string) => {
@@ -171,6 +178,44 @@ export default function PortfolioScreen() {
     setTrade({ asset: { ...destination, balance: '0' }, side: 'buy', destination, payWith: held ? source.mint : undefined });
   }
 
+  // Rotation alerts from watched holdings go to the inbox (and the phone) with their full brief.
+  const newAlerts = replay.decisions.filter(item => item.status === 'new');
+  useEffect(() => {
+    for (const item of newAlerts) {
+      const now = Math.round(item.pressure.currentSellShare), before = Math.round(item.pressure.priorSellShare);
+      void addNote({
+        id: 'alert:' + item.id, kind: 'alert', mint: item.mint, at: item.pressure.at,
+        title: `Rotation alert · ${item.symbol}`,
+        body: `Sells rose to ${now}% of ${item.symbol} trading in the last 15 minutes, from ${before}%.`,
+        detail: `In ${item.pressure.poolName}, sells made up ${now}% of traded USD over the last 15 minutes (${item.pressure.currentTrades} trades), up from ${before}% in the 45 minutes before (${item.pressure.priorTrades} trades). `
+          + `Members may be leaving ${item.symbol}. See where the community is going before deciding anything.`,
+      });
+    }
+    // Only new alert ids matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newAlerts.map(item => item.id).join(',')]);
+
+  // After a wallet connects: ask once for notifications and start the background checks.
+  useEffect(() => {
+    if (!owner) return;
+    void allowNotifications().then(() => startBackgroundChecks()).catch(() => {});
+  }, [owner]);
+
+  // Balances refresh every 30 seconds while the app is open, and when it comes back to the front.
+  useEffect(() => {
+    if (!owner) return;
+    const tick = () => { if (AppState.currentState === 'active') setRefresh(value => value + 1); };
+    const timer = setInterval(tick, refreshEvery);
+    const state = AppState.addEventListener('change', next => { if (next === 'active') tick(); });
+    return () => { clearInterval(timer); state.remove(); };
+  }, [owner]);
+
+  useEffect(() => {
+    if (!banner) return;
+    const timer = setTimeout(() => setBanner(undefined), 9_000);
+    return () => clearTimeout(timer);
+  }, [banner]);
+
   useEffect(() => {
     let active = true;
     void restoreWallet().then(saved => {
@@ -185,8 +230,9 @@ export default function PortfolioScreen() {
     void getHoldings(owner, controller.signal).then(result => {
       if (!controller.signal.aborted) setHolds({ owner, ...result });
     }).catch(() => {
-      if (!controller.signal.aborted) setHolds({ owner, error: 'Could not load this wallet’s balances.' });
-    });
+      // A failed background refresh keeps the balances already shown.
+      if (!controller.signal.aborted) setHolds(current => current?.owner === owner && current.rows ? current : { owner, error: 'Could not load this wallet’s balances.' });
+    }).finally(() => { if (!controller.signal.aborted) setPulling(false); });
     return () => controller.abort();
   }, [owner, refresh]);
 
@@ -238,20 +284,18 @@ export default function PortfolioScreen() {
             <Text style={styles.tagline}>Follow the community.</Text>
             <Button title="Explore without a wallet" primary onPress={() => setGuest(true)} />
             <Button title={connecting ? 'Connecting…' : 'Connect wallet'} disabled={connecting} onPress={() => void connect()} />
-            <Button title="Scan QR code" onPress={() => setScanning(true)} />
             <Text style={[styles.mini, styles.center]}>Research without a wallet. Connect only to follow.</Text>
             {notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null}
           </View>
         </ScrollView>
       ) : (
-        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dashboard}>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dashboard}
+          refreshControl={owner ? <RefreshControl refreshing={pulling} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.panel}
+            onRefresh={() => { setPulling(true); setRefresh(value => value + 1); }} /> : undefined}>
           <View style={styles.shell}>
             <View style={styles.header}>
               <View style={styles.brand} accessible accessibilityLabel="NecTrader"><Mark size={34} /><Text style={styles.headerMark}>ec<Text style={styles.accent}>Trader</Text></Text></View>
               {!owner ? <View style={styles.headerIcons}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Scan a NecFlow QR code" style={styles.iconButton} onPress={() => setScanning(true)}>
-                  <ScanQrCode size={18} color={colors.text} />
-                </Pressable>
                 <Pressable accessibilityRole="button" disabled={connecting} onPress={() => void connect()} style={[styles.button, styles.primary]}>
                   <Text style={[styles.buttonText, styles.primaryText]}>{connecting ? 'Connecting…' : 'Connect wallet'}</Text>
                 </Pressable>
@@ -259,9 +303,10 @@ export default function PortfolioScreen() {
                 <Pressable accessibilityRole="button" accessibilityLabel="Scan a NecFlow QR code" style={styles.iconButton} onPress={() => setScanning(true)}>
                   <ScanQrCode size={18} color={colors.text} />
                 </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Refresh wallet balances" style={styles.iconButton}
-                  onPress={() => setRefresh(value => value + 1)}>
-                  <RefreshCw size={18} color={colors.text} />
+                <Pressable accessibilityRole="button" accessibilityLabel={inbox.unread ? `Notifications, ${inbox.unread} unread` : 'Notifications'}
+                  style={styles.iconButton} onPress={() => setInboxOpen({})}>
+                  <Bell size={18} color={colors.text} />
+                  {inbox.unread > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{inbox.unread > 9 ? '9+' : inbox.unread}</Text></View>}
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel="Leave wallet" style={styles.iconButton}
                   onPress={() => void leaveWallet()}>
@@ -269,25 +314,17 @@ export default function PortfolioScreen() {
                 </Pressable>
               </View>}
             </View>
-            {latestAlert && <View style={styles.alertCard} accessibilityLiveRegion="polite">
-              <View style={styles.row}><TriangleAlert size={17} color={colors.red} />
-                <Text style={styles.alertTitle}>Rotation alert · {latestAlert.symbol}</Text></View>
-              <Text style={styles.muted}>Sells rose to {Math.round(latestAlert.pressure.currentSellShare)}% of traded USD in the last 15 minutes, from {Math.round(latestAlert.pressure.priorSellShare)}% in the 45 before.</Text>
-              <View style={styles.row}>
-                <Pressable accessibilityRole="button" style={[styles.button, styles.primary, styles.grow]} onPress={() => openPicker(latestAlert.mint)}>
-                  <Text style={[styles.buttonText, styles.primaryText]}>See where the community went</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" style={[styles.button, styles.grow]} onPress={() => setSection('Research')}>
-                  <Text style={styles.buttonText}>Open alert</Text>
-                </Pressable>
-              </View>
-            </View>}
+            {banner && <Pressable accessibilityRole="button" accessibilityLiveRegion="polite" style={styles.banner} onPress={() => setBanner(undefined)}>
+              <CircleCheck size={19} color={colors.green} />
+              <View style={styles.grow}><Text style={styles.bannerTitle}>{banner.text}</Text>
+                <Text style={styles.mini}>Confirmed on Solana</Text></View>
+            </Pressable>}
             {tabs.length > 1 && <View accessibilityRole="tablist" style={styles.tabs}>
               {tabs.map(item => (
                 <Pressable key={item} accessibilityRole="tab" accessibilityState={{ selected: section === item }}
                   style={[styles.tab, section === item && styles.activeTab]} onPress={() => setSection(item)}>
                   <Text style={[styles.buttonText, section === item && styles.accent]}>
-                    {item === 'Research' && alertCount ? item + ' · ' + alertCount : item}
+                    {item}
                   </Text>
                 </Pressable>
               ))}
@@ -340,9 +377,8 @@ export default function PortfolioScreen() {
                 {(!assets.length || holdings?.partial || holdings?.error) && <Text style={styles.assetState}>{holdings?.error ?? (holdings?.partial ? 'Some token balances are unavailable.' :
                   holdings?.rows ? 'This wallet holds no tokens.' : 'Loading balances…')}</Text>}
               </View>
-            </> : section === 'Research' ? (
-              <ResearchPanel holdings={assets} replay={replay} onMigrate={openPicker} onReview={(item, asset, amount) =>
-                setTrade({ asset, side: 'sell', presetAmount: amount, decisionId: item.id })} />
+            </> : section === 'Nec AI' ? (
+              <NecAIChat holdings={assets} />
             ) : (
               <ExitPlanPanel key={planMint} assets={assets} selected={planMint} {...exitPlans}
                 onSave={exitPlans.save} onRemove={exitPlans.remove}
@@ -356,7 +392,7 @@ export default function PortfolioScreen() {
         <PositionBrief key={position.mint} asset={position} owner={owner} onClose={() => setPosition(undefined)}
           onStables={amount => { setTrade({ asset: position, side: 'sell', holdingAction: 'stables', presetAmount: amount }); setPosition(undefined); }}
           onMigrate={() => openPicker(position.mint)}
-          onResearch={() => { setSection('Research'); setPosition(undefined); }}
+          onResearch={() => { setSection('Nec AI'); setPosition(undefined); }}
           onPlan={() => { setPlanMint(position.mint); setSection('Exit plans'); setPosition(undefined); }} />
       )}
       {owner && trade && (
@@ -377,6 +413,17 @@ export default function PortfolioScreen() {
               && withinBalance(receipt.amount, amount) && withinBalance(amount, receipt.amount)) {
               exitPlans.recordExecution(receipt.mint, receipt.signature);
             }
+            if (receipt) {
+              // The price actually paid becomes this token's entry for exit plans.
+              if (receipt.fill && receipt.entryPrice && receipt.fill.mint !== solMint && receipt.fill.mint !== usdcMint)
+                void exitPlans.recordEntry(receipt.fill.mint, receipt.fill.amount, receipt.entryPrice);
+              const got = receipt.fill ? `${units(receipt.fill.amount)} ${receipt.receive?.symbol ?? ''}`.trim() : receipt.receive?.symbol ?? 'the new token';
+              const text = `Swapped ${units(receipt.amount)} ${receipt.paySymbol} for ${got}.`;
+              setBanner({ text, signature: receipt.signature });
+              void addNote({ id: 'swap:' + receipt.signature, kind: 'swap', signature: receipt.signature, title: 'Swap confirmed', body: text,
+                detail: `${text} Solana confirmed the transaction, so the tokens are in your wallet now.`
+                  + (receipt.entryPrice && receipt.fill ? ` You paid about $${receipt.entryPrice.toPrecision(4)} per ${receipt.receive?.symbol ?? 'token'}; exit plans measure from this price.` : '') }, true);
+            }
             setRefresh(value => value + 1);
           }} />
       )}
@@ -384,6 +431,12 @@ export default function PortfolioScreen() {
         <WalletTransfer key={transfer} mode={transfer} owner={owner} onClose={() => setTransfer(undefined)}
           onSent={() => setRefresh(value => value + 1)} />
       )}
+      {inboxOpen && <InboxSheet inbox={inbox} opened={inboxOpen.opened} onClose={() => setInboxOpen(undefined)}
+        onOpenToken={(note: Note) => {
+          setInboxOpen(undefined);
+          if (note.kind === 'price' && note.mint) { setPlanMint(note.mint); setSection('Exit plans'); setPosition(undefined); }
+          else if (note.mint) openWatched.current(note.mint);
+        }} />}
       {scanning && <QrScanner title="Scan to follow" hint="Point at a Follow code on NecFlow, or at any Solana token address."
         onCode={scanned} onClose={() => setScanning(false)} />}
     </SafeAreaView>
@@ -400,8 +453,10 @@ const styles = StyleSheet.create({
   tagline: { color: colors.text, fontFamily: display, fontSize: 24, textAlign: 'center', letterSpacing: -0.6 },
   center: { textAlign: 'center' },
   grow: { flex: 1 },
-  alertCard: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.red, backgroundColor: colors.panel },
-  alertTitle: { color: colors.text, fontFamily: strong, fontSize: 14 },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.green, backgroundColor: colors.panel },
+  bannerTitle: { color: colors.text, fontFamily: strong, fontSize: 14 },
+  badge: { position: 'absolute', top: 5, right: 5, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
+  badgeText: { color: colors.bg, fontFamily: strong, fontSize: 10 },
   wordmark: { color: colors.text, fontFamily: display, fontSize: 35, letterSpacing: -1.8 },
   headerMark: { color: colors.text, fontFamily: display, fontSize: 22, letterSpacing: -1 },
   accent: { color: colors.primary },

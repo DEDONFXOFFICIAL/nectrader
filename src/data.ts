@@ -1,6 +1,6 @@
 import type { ImageSourcePropType } from 'react-native';
 
-export const origin = 'https://necflow.vercel.app';
+export const origin = 'https://www.necflow.xyz';
 export const solMint = 'So11111111111111111111111111111111111111112';
 export const usdcMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -21,11 +21,13 @@ const icons: Record<string, ImageSourcePropType> = {
   orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE: require('../assets/tokens/orca.webp'),
 };
 
-export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number; logo?: string };
+export type Asset = { mint: string; symbol: string; name: string; balance: string; price?: number; value?: number; logo?: string };
 export type Quote = { estimated: string; minimum: string; slippageBps: number; transaction: string; order: string; expiresAt: number;
   priceImpactPercent?: number; exitPool?: { name: string; sharePercent: number };
   /** NecFlow's swap fee in percent, when one applies. */
-  feePercent?: number };
+  feePercent?: number;
+  /** Only the trader signs: the wallet signs and sends it, then NecFlow confirms it on Solana. */
+  selfSend?: boolean };
 export type Pressure = { poolName: string; score: number | null; basis: 'usd' | 'swaps'; sampleSize: number;
   windowHours: number; coverage: 'pool' | 'sample'; asOf: number };
 export type Position = { entry: number | null; percentEarlier: number | null; peers: number; trades: number;
@@ -92,7 +94,11 @@ export async function getHoldings(owner: string, signal: AbortSignal) {
     partial,
     rows: rows.filter(row => typeof row?.mint === 'string' && validAddress(row.mint) && typeof row.symbol === 'string' &&
         typeof row.balance === 'string' && /^\d+(\.\d+)?$/.test(row.balance) && Number(row.balance) > 0 && Number.isFinite(Number(row.balance)))
-      .map(row => ({ ...row, name: [solAsset, usdcAsset].find(asset => asset.mint === row.mint)?.name ?? row.symbol })),
+      .map(row => ({ ...row, name: [solAsset, usdcAsset].find(asset => asset.mint === row.mint)?.name ?? row.symbol,
+        price: typeof row.price === 'number' && Number.isFinite(row.price) && row.price > 0 ? row.price : undefined,
+        value: typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0 ? row.value : undefined }))
+      // Most valuable first; tokens without a price at the bottom.
+      .sort((a, b) => (b.value ?? -1) - (a.value ?? -1)),
   };
 }
 
@@ -123,18 +129,44 @@ export async function getQuote(source: string, destination: string, amount: stri
 }
 
 export type Fill = { mint: string; amount: string };
+const entryOf = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+const fillOf = (value: unknown) => {
+  const fill = value as Fill | undefined;
+  return fill && typeof fill.mint === 'string' && validAddress(fill.mint) && typeof fill.amount === 'string' && decimal.test(fill.amount) ? fill : undefined;
+};
+
+/** Current USD prices for up to 30 mints. */
+export async function getPrices(mints: string[], signal?: AbortSignal) {
+  const { prices } = await request<{ prices?: Record<string, number> }>('/api/swap?prices=' + encodeURIComponent(mints.slice(0, 30).join(',')), { signal });
+  return new Map(Object.entries(prices ?? {}).filter(([mint, price]) => validAddress(mint) && Number.isFinite(price) && price > 0));
+}
+
+type Confirmation = { status?: string; signature?: string; reason?: string; fill?: Fill; entryPrice?: number };
+/** Waits for Solana to confirm a swap the wallet sent: success only once it is confirmed without an error. */
+export async function confirmSwap(signature: string, order: string, signal?: AbortSignal) {
+  for (let attempt = 0; attempt < 45 && !signal?.aborted; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, attempt ? 2_000 : 1_500));
+    const result = await request<Confirmation>('/api/swap', {
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'confirm', signature, order }),
+    }, 15_000).catch(() => null);
+    if (result?.status === 'confirmed') return { status: 'complete' as const, signature, fill: fillOf(result.fill), entryPrice: entryOf(result.entryPrice) };
+    if (result?.status === 'failed') return { status: 'failed' as const, signature,
+      reason: typeof result.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined };
+  }
+  return { status: 'unknown' as const, signature };
+}
+
 export async function executeQuote(transaction: string, order: string) {
   try {
-    const result = await request<{ signature?: string; failed?: boolean; reason?: string; fill?: Fill }>('/api/swap', {
+    const result = await request<{ signature?: string; failed?: boolean; reason?: string; fill?: Fill; entryPrice?: number }>('/api/swap', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'execute', transaction, order }),
     }, 40000);
     const signature = typeof result?.signature === 'string' && signaturePattern.test(result.signature) ? result.signature : undefined;
     const reason = typeof result?.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined;
     if (result?.failed === true) return { status: 'failed' as const, signature, reason };
-    const fill = result?.fill && typeof result.fill.mint === 'string' && validAddress(result.fill.mint)
-      && typeof result.fill.amount === 'string' && decimal.test(result.fill.amount) ? result.fill : undefined;
-    if (signature) return { status: 'complete' as const, signature, fill };
+    if (signature) return { status: 'complete' as const, signature, fill: fillOf(result?.fill), entryPrice: entryOf(result?.entryPrice) };
   } catch (error) {
     if (error instanceof ApiError && error.status < 500 && error.status !== 429)
       return { status: 'rejected' as const, message: error.message };

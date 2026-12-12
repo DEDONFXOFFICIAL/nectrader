@@ -5,7 +5,7 @@ export type ScanTarget =
   | { kind: 'watch'; from: string; to?: string }
   | { kind: 'token'; mint: string };
 
-const necflowHosts = ['necflow.vercel.app', 'www.necflow.vercel.app'];
+const necflowHosts = ['necflow.xyz', 'www.necflow.xyz', 'necflow.vercel.app', 'www.necflow.vercel.app'];
 
 // React Native's URL has no full searchParams, so query strings are read by hand.
 function query(text: string) {

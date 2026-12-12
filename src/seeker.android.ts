@@ -12,7 +12,8 @@ let configuration: Promise<unknown> | undefined;
 
 function configure() {
   return configuration ??= Promise.resolve(SeekerConnect.configure({
-    identity: { name: 'NecTrader', uri: 'https://necflow.vercel.app' },
+    // necflow.xyz publishes NecTrader's signing certificate (/.well-known/assetlinks.json), so wallets can verify the app.
+    identity: { name: 'NecTrader', uri: 'https://www.necflow.xyz' },
     chain: 'solana:mainnet',
     // Unlocking a wallet with a PIN or fingerprint can take a while; do not give up on it after 30 seconds.
     associationTimeoutMs: 60_000,
@@ -84,12 +85,12 @@ async function walletFor(owner: string) {
   return authorization;
 }
 
-// Some wallets (Phantom) refuse to re-approve a saved connection from an app they have not verified,
-// while they accept a fresh one. Once that happens, connect fresh in the same visit as each approval.
-const freshKey = 'nectrader:wallet:fresh-session';
-let fresh: boolean | undefined;
-const needsFresh = async () => fresh ??= (await AsyncStorage.getItem(freshKey).catch(() => null)) === '1';
-const rememberFresh = () => { fresh = true; void AsyncStorage.setItem(freshKey, '1').catch(() => {}); };
+// A wallet can refuse to re-approve a connection it saved under another app identity (NecTrader moved to necflow.xyz).
+// Then NecTrader connects fresh in the same wallet visit as the approval, once; the new connection is reused after that.
+let fresh = false;
+const needsFresh = async () => fresh;
+const rememberFresh = () => { fresh = true; };
+void AsyncStorage.removeItem('nectrader:wallet:fresh-session').catch(() => {});
 const refused = (error: unknown) => brokenSession.has(codeOf(error) ?? '') || codeOf(error) === 'authorization-declined';
 
 /** Runs one wallet request. If the saved session is refused or broken, reconnect and ask again in one wallet visit. */
@@ -104,6 +105,7 @@ async function inWallet<T>(owner: string, request: () => Promise<T>, freshReques
   }
   await SeekerConnect.disconnect().catch(() => {});
   const result = await freshRequest();
+  fresh = false;
   const again = await SeekerConnect.restore();
   if (again?.accounts[0]?.address !== owner)
     throw new Error('Your wallet signed with a different account. Switch back to ' + owner.slice(0, 4) + '…' + owner.slice(-4) + ' and try again.');
@@ -138,6 +140,29 @@ export async function signWalletSwap(owner: string, encoded: string) {
       Object.entries(before.signatures).some(([key, original]) => original && !sameBytes(original, after.signatures[address(key)])))
     throw new Error('Your wallet changed the swap before signing, so NecTrader did not send it. Tap again for a fresh quote.');
   return getBase64Decoder().decode(signed);
+}
+
+/** Whether this swap can be signed and sent by the wallet: only the trader signs it and the wallet can send. */
+export async function walletCanSend(owner: string, encoded: string) {
+  const authorization = await walletFor(owner);
+  const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(encoded));
+  const signers = Object.keys(transaction.signatures);
+  return authorization.capabilities.supportsSignAndSendTransactions && signers.length === 1 && signers[0] === owner;
+}
+
+/** The wallet signs and sends the swap itself (wallets such as Phantom add safety instructions when they sign).
+ * Returns the transaction signature; NecFlow then confirms it on Solana. */
+export async function sendWalletSwap(owner: string, encoded: string) {
+  const authorization = await walletFor(owner);
+  if (!authorization.capabilities.supportedTransactionVersions.some(version => String(version) === '0'))
+    throw new Error('Your wallet does not support versioned Solana swaps.');
+  const bytes = new Uint8Array(getBase64Encoder().encode(encoded));
+  const options = { commitment: 'confirmed' } as const;
+  const [signature] = await inWallet(owner,
+    () => SeekerConnect.signAndSendTransactions([bytes], options),
+    async () => (await SeekerConnect.transact([{ method: 'signAndSendTransactions', payloads: [bytes], options }]))[0]);
+  if (!signature || signature.length !== 64) throw new Error('The wallet returned no transaction signature.');
+  return getBase58Decoder().decode(signature);
 }
 
 export async function prepareSolTransfer(owner: string, recipient: string, amount: bigint) {
