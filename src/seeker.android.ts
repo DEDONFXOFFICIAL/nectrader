@@ -13,7 +13,7 @@ let configuration: Promise<unknown> | undefined;
 function configure() {
   return configuration ??= Promise.resolve(SeekerConnect.configure({
     // necflow.xyz publishes NecTrader's signing certificate (/.well-known/assetlinks.json), so wallets can verify the app.
-    identity: { name: 'NecTrader', uri: 'https://www.necflow.xyz' },
+    identity: { name: 'NecTrader', uri: 'https://www.necflow.xyz', icon: 'necflow-icon.png' },
     chain: 'solana:mainnet',
     // Unlocking a wallet with a PIN or fingerprint can take a while; do not give up on it after 30 seconds.
     associationTimeoutMs: 60_000,
@@ -73,6 +73,7 @@ export async function walletLost(owner: string) {
 }
 
 export async function disconnectWallet() {
+  fresh = false;
   await configure();
   await SeekerConnect.disconnect();
 }
@@ -85,8 +86,9 @@ async function walletFor(owner: string) {
   return authorization;
 }
 
-// A wallet can refuse to re-approve a connection it saved under another app identity (NecTrader moved to necflow.xyz).
-// Then NecTrader connects fresh in the same wallet visit as the approval, once; the new connection is reused after that.
+// A wallet can refuse to re-approve a saved connection (Phantom does when it cannot verify the app).
+// Once it has refused, NecTrader connects fresh in the same wallet visit as each approval until the app restarts,
+// so the wallet opens once per swap instead of twice.
 let fresh = false;
 const needsFresh = async () => fresh;
 const rememberFresh = () => { fresh = true; };
@@ -109,7 +111,6 @@ async function inWallet<T>(owner: string, request: () => Promise<T>, freshReques
   }
   await SeekerConnect.disconnect().catch(() => {});
   const result = await freshRequest();
-  fresh = false;
   const again = await SeekerConnect.restore();
   // A sent transaction is already on its way; only a signature still waiting to be sent is refused here.
   if (!sends && again?.accounts[0]?.address !== owner)

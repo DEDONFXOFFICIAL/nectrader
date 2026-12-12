@@ -57,6 +57,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   const [busy, setBusy] = useState<'token' | 'quote' | 'wallet' | 'submit'>();
   const [finished, setFinished] = useState<{ signature?: string }>();
   const pending = useRef(false);
+  // A swap's outcome stays on screen while the live quote refreshes; editing the trade clears it.
+  const lasting = useRef(false);
   const request = useRef<AbortController | null>(null);
   const quoting = useRef<AbortController | null>(null);
   const buyTarget = asset.mint === solMint ? usdcMint : asset.mint;
@@ -87,6 +89,7 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
   }, [hasFunds, receiveMint, paying.mint, normalized, side, quote, finished, walletBusy]);
 
   function clearQuote() {
+    lasting.current = false;
     quoting.current?.abort();
     quoting.current = null;
     setQuote(undefined);
@@ -140,11 +143,11 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     try {
       const result = await getQuote(paying.mint, receiving.mint, normalized, owner, controller.signal, side === 'sell');
       if (controller.signal.aborted) return;
-      setNotice('');
+      if (!lasting.current) setNotice('');
       setQuote(result);
       return result;
     } catch (error) {
-      if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : 'The quote is unavailable.');
+      if (!controller.signal.aborted && !lasting.current) setNotice(error instanceof Error ? error.message : 'The quote is unavailable.');
     } finally {
       if (quoting.current === controller) {
         quoting.current = null;
@@ -160,8 +163,10 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     if (!reviewed || pending.current) return;
     quoting.current?.abort();
     pending.current = true;
+    lasting.current = false;
     setNotice('');
     setBusy('wallet');
+    const tell = (text: string) => { lasting.current = true; setNotice(text); };
     let sending = false;
     try {
       // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
@@ -214,15 +219,15 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
           return;
         case 'failed':
           setFinished({ signature: result.signature });
-          setNotice(result.reason ? `The swap failed: ${result.reason}` : 'The swap failed on chain. Nothing left your wallet except the network fee. Try again with a fresh quote.');
+          tell(result.reason ? `The swap failed: ${result.reason}` : 'The swap failed on chain. Nothing left your wallet except the network fee. Try again with a fresh quote.');
           onSettled();
           break;
         case 'rejected':
-          setNotice(result.message);
+          tell(result.message);
           break;
         case 'unknown':
           setFinished({ signature: ('signature' in result ? result.signature : undefined) ?? sent });
-          setNotice('Solana has not confirmed the swap yet. Check your wallet activity before trying again.');
+          tell('Solana has not confirmed the swap yet. Check your wallet activity before trying again.');
           onSettled();
           break;
       }
@@ -232,10 +237,10 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       if (sending && (code === 'session-closed' || code === 'wallet-error')) {
         // The wallet may already have sent it: do not offer a second approval.
         setFinished({});
-        setNotice('The wallet closed before NecTrader heard back, so the swap may have gone through. Check your wallet activity before trying again.');
+        tell('The wallet closed before NecTrader heard back, so the swap may have gone through. Check your wallet activity before trying again.');
         return;
       }
-      setNotice(walletProblem(error));
+      tell(walletProblem(error));
       if (await walletLost(owner)) onDisconnected?.();
     } finally {
       pending.current = false;
