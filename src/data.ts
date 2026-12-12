@@ -116,6 +116,25 @@ export function withinBalance(amount: string, balance: string) {
   return value > 0n && value <= BigInt(available + remainder.padEnd(places, '0'));
 }
 
+/** A share of a balance as an amount the swap form accepts (at most 9 decimals), never more than the balance minus
+ * `reserve`. Empty when nothing is left to spend. */
+export function shareOf(balance: string, percent: number, reserve = '0') {
+  if (!decimal.test(balance) || !decimal.test(reserve)) return '';
+  const places = 9;
+  const scale = (value: string) => {
+    const [whole, fraction = ''] = value.split('.');
+    return BigInt(whole + fraction.slice(0, places).padEnd(places, '0'));
+  };
+  const full = scale(balance);
+  const spendable = full - scale(reserve);
+  let value = full * BigInt(percent) / 100n;
+  if (value > spendable) value = spendable;
+  if (value <= 0n) return '';
+  const text = value.toString().padStart(places + 1, '0');
+  const fraction = text.slice(-places).replace(/0+$/, '');
+  return text.slice(0, -places) + (fraction ? '.' + fraction : '');
+}
+
 export async function getQuote(source: string, destination: string, amount: string, owner: string, signal: AbortSignal, includeExitCost = false) {
   const quote = await request<Quote>('/api/swap', {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' },

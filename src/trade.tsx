@@ -3,7 +3,7 @@ import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirmSwap, executeQuote, findToken, getQuote, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
+import { confirmSwap, executeQuote, findToken, getQuote, shareOf, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
 import { clearPendingSwap, replacePendingSwap, savePendingSwap } from './pending-swap';
@@ -37,6 +37,9 @@ function Tokens({ label, options, selected, disabled, onSelect }: {
     </ScrollView>
   );
 }
+
+const shares = [10, 20, 50, 75, 100];
+const solReserve = '0.01';
 
 export function Trade({ asset, assets, owner, initialSide, holdingAction, presetAmount, exitPlan, destination, payWith, onClose, onSettled, onDisconnected }: {
   asset: Asset; assets: Asset[]; owner: string; initialSide: Side; holdingAction?: HoldingAction; presetAmount?: string; exitPlan?: boolean;
@@ -277,6 +280,21 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
               <TextInput accessibilityLabel={'Amount to pay in ' + paying.symbol} inputMode="decimal" editable={!locked}
                 placeholder="0.00" placeholderTextColor={colors.muted} value={amount} maxLength={30} style={styles.amount}
                 onChangeText={value => { setAmount(value); clearQuote(); }} />
+              <View style={styles.shares}>
+                {shares.map(percent => {
+                  // Paying with SOL keeps a little back for the network fee and new token accounts.
+                  const value = shareOf(paying.balance, percent, paying.mint === solMint ? solReserve : '0');
+                  const chosen = Boolean(value) && value === normalized;
+                  return (
+                    <Pressable key={percent} accessibilityRole="button" accessibilityLabel={`${percent}% of your ${paying.symbol}`}
+                      accessibilityState={{ selected: chosen, disabled: locked || !value }} disabled={locked || !value}
+                      onPress={() => { Keyboard.dismiss(); setAmount(value); clearQuote(); }}
+                      style={[styles.share, chosen && styles.selected, !value && styles.dim]}>
+                      <Text style={[styles.buttonText, chosen && styles.selectedText]}>{percent}%</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
               <Text style={styles.note}>{units(paying.balance)} {paying.symbol} available</Text>
             </View>
             {!holdingAction && <View style={styles.arrow}><ArrowDown size={16} color={colors.primary} /></View>}
@@ -347,6 +365,9 @@ const styles = StyleSheet.create({
   choices: { gap: 6 },
   token: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   tokenName: { color: colors.muted, fontFamily: body, fontSize: 11, maxWidth: 120 },
+  shares: { flexDirection: 'row', gap: 6 },
+  share: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 7, borderColor: colors.line, borderWidth: 1 },
+  dim: { opacity: 0.4 },
   choice: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 7, borderColor: colors.line, borderWidth: 1 },
   amount: { minHeight: 42, color: colors.text, fontFamily: display, fontSize: 23, fontVariant: ['tabular-nums'], textAlignVertical: 'center' },
   arrow: { alignItems: 'center' },
