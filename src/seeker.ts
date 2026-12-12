@@ -6,7 +6,7 @@ export async function connectWallet(): Promise<string> {
   throw new Error('Open NecTrader on Android to connect your wallet.');
 }
 
-export async function signWalletSwap(_owner: string, _encoded: string): Promise<string> {
+export async function signWalletSwap(_owner: string, _encoded: string): Promise<{ signed: string; changed: boolean }> {
   throw new Error('Open NecTrader on Android to approve a swap.');
 }
 

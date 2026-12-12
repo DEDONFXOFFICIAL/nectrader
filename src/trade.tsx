@@ -3,7 +3,7 @@ import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Keyboard, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { confirmSwap, executeQuote, findToken, getQuote, shareOf, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
+import { confirmSwap, executeQuote, findToken, getQuote, sendSigned, shareOf, solAsset, solMint, tokenIcon, units, usdcAsset, usdcMint, validAddress, withinBalance, type Asset, type Fill, type Quote, type Side } from './data';
 import { HoldingDestinations, type HoldingAction } from './holding-destinations';
 import { KeyboardFrame } from './keyboard-frame';
 import { clearPendingSwap, replacePendingSwap, savePendingSwap } from './pending-swap';
@@ -172,8 +172,8 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     const tell = (text: string) => { lasting.current = true; setNotice(text); };
     let sending = false;
     try {
-      // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
-      // sent by the wallet itself, then confirmed on Solana. Other swaps go back to Jupiter to send.
+      // The wallet signs and NecTrader sends: through Jupiter when the swap is unchanged, through NecFlow when the wallet
+      // added its own safety checks. A wallet that cannot sign alone signs and sends it itself. Solana confirms each.
       let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
       // Saved before anything can land, so a swap still confirming when the app closes is confirmed on the next launch.
       // A confirmed swap is cleared by the home screen once its receipt is written.
@@ -189,26 +189,35 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
         await remember(sent);
         result = await confirmSwap(sent, reviewed.order);
       } else {
-        const signed = await signWalletSwap(owner, reviewed.transaction);
+        const { signed, changed } = await signWalletSwap(owner, reviewed.transaction);
         if (reviewed.expiresAt <= Date.now()) throw new Error('The wallet took too long and the price moved on. Tap again for a fresh quote.');
         setBusy('submit');
-        // The first signature names the transaction before Jupiter sends it.
+        // The first signature names the transaction before it is sent.
         const bytes = new Uint8Array(getBase64Encoder().encode(signed));
         const first = bytes[0] >= 1 && bytes.length > 65 ? bytes.slice(1, 65) : undefined;
         sent = first && first.some(byte => byte !== 0) ? getBase58Decoder().decode(first) : undefined;
         if (sent) await remember(sent);
-        const executed = await executeQuote(signed, reviewed.order);
-        if (executed.status === 'rejected' && sent) await clearPendingSwap(sent);
-        if (executed.status === 'pending') {
-          // Jupiter could not tell whether it landed: remember the transaction it named, then let Solana decide.
-          if (executed.signature !== sent) {
-            const named = sent;
-            sent = executed.signature;
-            // One write swaps the rows; if the phone cannot save it, the old row stays and confirmation goes on.
-            await replacePendingSwap(named, row(sent)).catch(() => {});
-          }
-          result = await confirmSwap(sent, reviewed.order);
-        } else result = executed;
+        if (changed && sent) {
+          // The wallet added its own safety checks, so Jupiter cannot send it: NecFlow sends it, then Solana confirms it.
+          const posted = await sendSigned(signed, reviewed.order);
+          if (posted.status === 'failed') result = { status: 'failed', signature: undefined,
+            reason: posted.reason ?? 'Solana refused it before sending, so nothing left your wallet. Try again with a fresh quote.' };
+          else if (posted.status === 'rejected') { await clearPendingSwap(sent); result = posted; }
+          else result = await confirmSwap(sent, reviewed.order);
+        } else {
+          const executed = await executeQuote(signed, reviewed.order);
+          if (executed.status === 'rejected' && sent) await clearPendingSwap(sent);
+          if (executed.status === 'pending') {
+            // Jupiter could not tell whether it landed: remember the transaction it named, then let Solana decide.
+            if (executed.signature !== sent) {
+              const named = sent;
+              sent = executed.signature;
+              // One write swaps the rows; if the phone cannot save it, the old row stays and confirmation goes on.
+              await replacePendingSwap(named, row(sent)).catch(() => {});
+            }
+            result = await confirmSwap(sent, reviewed.order);
+          } else result = executed;
+        }
       }
       if (result.status === 'failed' && sent) await clearPendingSwap(sent);
       setQuote(undefined);

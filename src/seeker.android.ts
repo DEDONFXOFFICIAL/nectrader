@@ -140,22 +140,28 @@ export async function signWalletSwap(owner: string, encoded: string) {
   if (!signed) throw new Error('The wallet did not return a signed swap.');
   const after = decoder.decode(signed);
   const signature = after.signatures[signer];
+  if (!signature?.some(byte => byte !== 0)) throw new Error('The wallet did not return a signed swap.');
   const sameBytes = (first: ArrayLike<number>, second?: ArrayLike<number> | null) =>
     Boolean(second && first.length === second.length && Array.from(first).every((byte, index) => byte === second[index]));
-  if (!signature?.some(byte => byte !== 0) || !sameBytes(before.messageBytes, after.messageBytes) ||
-      Object.entries(before.signatures).some(([key, original]) => original && !sameBytes(original, after.signatures[address(key)])))
+  const unchanged = sameBytes(before.messageBytes, after.messageBytes) &&
+    Object.entries(before.signatures).every(([key, original]) => !original || sameBytes(original, after.signatures[address(key)]));
+  // Phantom adds safety checks when it signs. A swap only the trader signs can still be sent as the wallet signed it;
+  // NecFlow then checks on Solana that it moved exactly the quoted tokens. A co-signed swap cannot be changed.
+  const alone = (signatures: object) => Object.keys(signatures).length === 1 && Object.keys(signatures)[0] === signer;
+  if (!unchanged && !(alone(before.signatures) && alone(after.signatures)))
     throw new Error('Your wallet changed the swap before signing, so NecTrader did not send it. Tap again for a fresh quote.');
-  return getBase64Decoder().decode(signed);
+  return { signed: getBase64Decoder().decode(signed), changed: !unchanged };
 }
 
-/** Whether the wallet signs and sends this swap itself: only the trader signs it.
- * Sending is mandatory for Mobile Wallet Adapter 2.0 wallets, and Phantom and Solflare change a swap when they
- * sign it, so a swap that only the trader signs always goes to the wallet to sign and send. */
+/** Whether the wallet must sign and send this swap itself: only the trader signs it and the wallet cannot sign alone.
+ * Phantom opens no approval for sign-and-send requests, so wallets that can sign alone (Phantom, Solflare) sign, and
+ * NecFlow sends what they signed. */
 export async function walletCanSend(owner: string, encoded: string) {
-  await walletFor(owner);
+  const authorization = await walletFor(owner);
   const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(encoded));
   const signers = Object.keys(transaction.signatures);
-  return signers.length === 1 && signers[0] === owner;
+  const signsAlone = (authorization.capabilities.features ?? []).includes('solana:signTransactions');
+  return !signsAlone && signers.length === 1 && signers[0] === owner;
 }
 
 /** The wallet signs and sends the swap itself (wallets such as Phantom add safety instructions when they sign).

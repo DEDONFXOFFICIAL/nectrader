@@ -209,6 +209,24 @@ export async function executeQuote(transaction: string, order: string) {
   return { status: 'unknown' as const };
 }
 
+/** Sends a swap the wallet signed itself (it may have added safety checks); NecFlow confirms it on Solana afterwards. */
+export async function sendSigned(transaction: string, order: string) {
+  try {
+    const result = await request<{ signature?: string; failed?: boolean; reason?: string }>('/api/swap', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'send', transaction, order }),
+    }, 25000);
+    const reason = typeof result?.reason === 'string' && result.reason.length <= 200 ? result.reason : undefined;
+    // Solana simulated it and refused: nothing was sent.
+    if (result?.failed === true) return { status: 'failed' as const, reason };
+    if (typeof result?.signature === 'string' && signaturePattern.test(result.signature)) return { status: 'sent' as const, signature: result.signature };
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500 && error.status !== 429)
+      return { status: 'rejected' as const, message: error.message };
+  }
+  return { status: 'unknown' as const };
+}
+
 export function getPressure(mint: string, signal: AbortSignal) {
   return request<Pressure | null>('/api/market?op=migration-index&hours=1&token=' + encodeURIComponent(mint), { signal });
 }
