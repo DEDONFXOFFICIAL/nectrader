@@ -24,6 +24,14 @@ export type ExitPlan = {
   execution?: { signature: string; at: number };
 };
 
+// Plan and entry writes run one at a time: price checks, edits and swap receipts never overwrite each other.
+let writing: Promise<unknown> = Promise.resolve();
+function serial<T>(work: () => Promise<T>): Promise<T> {
+  const run = writing.catch(() => {}).then(work);
+  writing = run.catch(() => {});
+  return run;
+}
+
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 function readPlan(value: unknown): value is ExitPlan {
@@ -63,7 +71,11 @@ export async function readEntries(owner: string): Promise<Entries> {
 }
 
 /** Records a confirmed buy: the entry becomes the average price paid across NecTrader buys. */
-export async function recordEntry(owner: string, mint: string, amount: string, price: number) {
+export function recordEntry(owner: string, mint: string, amount: string, price: number) {
+  return serial(() => writeEntry(owner, mint, amount, price));
+}
+
+async function writeEntry(owner: string, mint: string, amount: string, price: number) {
   const bought = Number(amount);
   if (!validAddress(mint) || !positive(bought) || !positive(price)) return;
   const entries = await readEntries(owner);
@@ -74,7 +86,11 @@ export async function recordEntry(owner: string, mint: string, amount: string, p
 }
 
 /** Records a confirmed sell: the tracked position shrinks, and its entry is forgotten once it is gone. */
-export async function reduceEntry(owner: string, mint: string, amount: string) {
+export function reduceEntry(owner: string, mint: string, amount: string) {
+  return serial(() => shrinkEntry(owner, mint, amount));
+}
+
+async function shrinkEntry(owner: string, mint: string, amount: string) {
   const sold = Number(amount);
   const entries = await readEntries(owner);
   const before = entries[mint];
@@ -94,6 +110,10 @@ export async function checkPricePlans(owner?: string) {
   if (!waiting.length) return plans;
   const prices = await getPrices(waiting.map(plan => plan.mint)).catch(() => null);
   if (!prices) return plans;
+  return serial(() => applyPrices(who, prices));
+}
+
+async function applyPrices(who: string, prices: Map<string, number>) {
   const now = Date.now();
   // Prices are applied to the plans as they are now, so edits made while prices loaded are kept.
   const latest = await readPlans(who);
@@ -157,11 +177,10 @@ export function useExitPlans(owner: string | undefined) {
 
   const commit = useCallback((update: (plans: ExitPlan[]) => ExitPlan[]) => {
     if (!owner) return;
-    writes.current = writes.current.catch(() => {}).then(async () => {
+    writes.current = serial(async () => {
       const next = update(await readPlans(owner));
       await AsyncStorage.setItem(plansKey(owner), JSON.stringify(next));
-      await reload(owner);
-    }).catch(() => setError('Exit plan changes could not be saved.'));
+    }).then(() => reload(owner)).catch(() => setError('Exit plan changes could not be saved.'));
   }, [owner, reload]);
 
   return {

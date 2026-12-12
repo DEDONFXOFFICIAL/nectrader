@@ -161,11 +161,13 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
     pending.current = true;
     setNotice('');
     setBusy('wallet');
+    let sending = false;
     try {
       // Wallets such as Phantom add safety instructions when they sign, so a swap only the trader signs is signed and
       // sent by the wallet itself, then confirmed on Solana. Other swaps go back to Jupiter to send.
       let result: Awaited<ReturnType<typeof executeQuote>> | Awaited<ReturnType<typeof confirmSwap>>;
       if (await walletCanSend(owner, reviewed.transaction)) {
+        sending = true;
         const signature = await sendWalletSwap(owner, reviewed.transaction);
         setBusy('submit');
         // Saved first, so a swap still confirming when the app closes is confirmed on the next launch.
@@ -205,6 +207,13 @@ export function Trade({ asset, assets, owner, initialSide, holdingAction, preset
       }
     } catch (error) {
       setQuote(undefined);
+      const code = (error as { code?: string })?.code;
+      if (sending && (code === 'session-closed' || code === 'wallet-error')) {
+        // The wallet may already have sent it: do not offer a second approval.
+        setFinished({});
+        setNotice('The wallet closed before NecTrader heard back, so the swap may have gone through. Check your wallet activity before trying again.');
+        return;
+      }
       setNotice(walletProblem(error));
       if (await walletLost(owner)) onDisconnected?.();
     } finally {

@@ -21,12 +21,23 @@ export async function readPendingSwaps(): Promise<PendingSwap[]> {
   }
 }
 
-export async function savePendingSwap(swap: PendingSwap) {
-  const rows = (await readPendingSwaps()).filter(row => row.signature !== swap.signature);
-  await AsyncStorage.setItem(key, JSON.stringify([...rows, swap].slice(-10))).catch(() => {});
+let writing: Promise<unknown> = Promise.resolve();
+function serial(work: () => Promise<void>) {
+  const run = writing.catch(() => {}).then(work);
+  writing = run.catch(() => {});
+  return run;
 }
 
-export async function clearPendingSwap(signature: string) {
-  const rows = (await readPendingSwaps()).filter(row => row.signature !== signature);
-  await AsyncStorage.setItem(key, JSON.stringify(rows)).catch(() => {});
+export function savePendingSwap(swap: PendingSwap) {
+  return serial(async () => {
+    const rows = (await readPendingSwaps()).filter(row => row.signature !== swap.signature);
+    await AsyncStorage.setItem(key, JSON.stringify([...rows, swap].slice(-10))).catch(() => {});
+  });
+}
+
+export function clearPendingSwap(signature: string) {
+  return serial(async () => {
+    const rows = (await readPendingSwaps()).filter(row => row.signature !== signature);
+    await AsyncStorage.setItem(key, JSON.stringify(rows)).catch(() => {});
+  });
 }
