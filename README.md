@@ -1,6 +1,6 @@
 # NecTrader
 
-**[Download NecTrader for Android](https://www.necflow.xyz/download)** ? Android preview for Seeker and other ARM64 Android phones ? [Release notes and checksums](https://github.com/DEDONFXOFFICIAL/nectrader/releases)
+**[Download NecTrader for Android](https://www.necflow.xyz/nectrader.apk)** ? Android preview for Seeker and other ARM64 Android phones ? [Release notes and checksums](https://github.com/DEDONFXOFFICIAL/nectrader/releases)
 
 **Follow the community.** NecTrader shows where a Solana token's community moved in the last 30 days, then lets you follow them with a live Jupiter quote.
 
