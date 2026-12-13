@@ -183,7 +183,7 @@ export async function prepareSolTransfer(owner: string, recipient: string, amoun
   await walletFor(owner);
 
   const payer = createNoopSigner(address(owner));
-  const rpc = createSolanaRpc(process.env.EXPO_PUBLIC_SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com');
+  const rpc = createSolanaRpc('https://api.mainnet-beta.solana.com');
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 12000);
   try {

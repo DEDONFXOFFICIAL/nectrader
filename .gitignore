@@ -15,6 +15,7 @@ expo-env.d.ts
 *.jks
 *.p8
 *.p12
+*.dpapi
 *.key
 *.mobileprovision
 
@@ -34,8 +35,8 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
-.env
+.env*
+!.env.example
 
 # typescript
 *.tsbuildinfo

@@ -17,6 +17,8 @@ Each destination shows how many members moved there, how long they typically too
 
 NecTrader is an Android app built with Expo, React Native and Solana Mobile's Seeker Connect SDK. Its research comes from [NecFlow](https://www.necflow.xyz), our CoinGecko-powered Solana flow analytics app.
 
+**Built on** the [official Solana Mobile Expo Kit Wallet template](https://solana.com/developers/templates/expo-kit-wallet), scaffolded with `npx solana-mobile@latest create`. Wallets connect and sign through Seeker Connect and Mobile Wallet Adapter. The [template license](docs/solana-mobile-template-LICENSE) covers the retained sample and providers.
+
 ## Research without a wallet, trade with one
 
 - **Explore without a wallet.** The migration picker works with no wallet connected. Nothing is signed and no address is needed.
@@ -41,7 +43,7 @@ Migration data is powered by the [CoinGecko API](https://www.coingecko.com/en/ap
 ## How Solana is used
 
 - **Wallet connection and signing.** NecTrader connects through Solana Mobile Wallet Adapter, using the Seeker Connect SDK. The wallet you choose authorizes a Solana mainnet account and signs every swap and transfer on your device.
-- **Jupiter quotes and swaps.** Buy, sell and migrate quotes come live from Jupiter through NecFlow's `/api/swap`. You review the estimated output, minimum output and price impact, then approve in your wallet. When only you sign the swap, your wallet signs and sends it itself; NecFlow then checks Solana until the transaction is confirmed, reads what arrived from the confirmed transaction, and only then shows the swap as done and returns you to where you started.
+- **Jupiter quotes and swaps.** Buy, sell and migrate quotes come live from Jupiter through NecFlow's `/api/swap`. You review the estimated output, minimum output and price impact, then approve in your wallet. Phantom and Solflare sign the transaction, and NecTrader submits it through Jupiter or NecFlow. NecTrader checks Solana for confirmation and shows the resulting swap with a Solscan link.
 - **App identity.** `www.necflow.xyz/.well-known/assetlinks.json` publishes NecTrader's signing certificate, so wallets can verify the app when it connects, and NecFlow follow links on the phone open NecTrader directly.
 - **SOL transfers.** Send builds a SOL transfer with `@solana/kit` and sends it through Solana mainnet RPC after you approve it.
 - **On-chain pool and wallet data.** Seller follow-ups, and rotation alerts read Solana pool trades and wallet trades, through CoinGecko's onchain API.
@@ -63,7 +65,7 @@ npm run android
 
 Connect a Seeker over USB, or start an Android emulator, before running the Android command. To preview the interface in a browser, run `npm run web`. Wallet approval requires the native Android app. [Seeker Connect quickstart](https://docs.solanamobile.com/solana-mobile-stack/seeker-connect-quickstart)
 
-NecTrader uses public Solana mainnet RPC by default. To use another RPC, set `EXPO_PUBLIC_SOLANA_RPC_URL` to a client-safe mainnet RPC URL. Anything prefixed `EXPO_PUBLIC_` is bundled into the app, so never put a private key or paid API key there.
+NecTrader uses the NecFlow API and the public Solana mainnet RPC. The app requires no environment variables. See [.env.example](.env.example).
 
 ```sh
 npm run typecheck
